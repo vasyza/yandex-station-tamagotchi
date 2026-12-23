@@ -1,6 +1,6 @@
 //go:build linux
 
-package main
+package input
 
 import (
 	"encoding/binary"
@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	defaultInputDev = "/dev/input/event0"
+	DefaultDevice   = "/dev/input/event0"
 	evSyn           = 0x00
 	evKey           = 0x01
 	synReport       = 0x00
@@ -28,12 +28,12 @@ func encodeInputEvent(now time.Time, evType, code uint16, value int32) [24]byte 
 	return b
 }
 
-// cancelAliceDialog taps the physical Alice button (KEY_VOICECOMMAND on gpio_keypad)
+// CancelAliceDialog taps the physical Alice button (KEY_VOICECOMMAND on gpio_keypad)
 // while Alice is BUSY/LISTENING/SPEAKING so quark-native immediately cancels the
 // cloud dialog before Megamind speaks or starts unrelated music.
-func cancelAliceDialog(dev string) error {
+func CancelAliceDialog(dev string) error {
 	if dev == "" {
-		dev = defaultInputDev
+		dev = DefaultDevice
 	}
 	f, err := os.OpenFile(dev, os.O_WRONLY, 0)
 	if err != nil {

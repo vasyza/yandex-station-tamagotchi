@@ -1,9 +1,9 @@
 //go:build !linux
 
-package main
+package display
 
 import "errors"
 
-func openScreen(device string) (Screen, error) {
+func Open(device string) (Screen, error) {
 	return nil, errors.New("Linux fbdev screen is only supported on Linux")
 }

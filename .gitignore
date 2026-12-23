@@ -1,5 +1,5 @@
-station-tamagotchi
-station-tamagotchi.new
+/station-tamagotchi
+/station-tamagotchi.new
 *.test
 *.log
 pet_state.json

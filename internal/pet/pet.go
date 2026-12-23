@@ -1,15 +1,18 @@
-package main
+package pet
 
 import (
 	"math"
 	"math/rand"
 	"time"
+
+	"github.com/vasyza/yandex-station-tamagotchi/internal/display"
+	"github.com/vasyza/yandex-station-tamagotchi/internal/weather"
 )
 
-type PetMode int
+type Mode int
 
 const (
-	ModeHidden PetMode = iota
+	ModeHidden Mode = iota
 	ModeHatching
 	ModeAlive
 	ModeFeeding
@@ -30,30 +33,30 @@ const (
 	ModeEvolve
 )
 
-type PetAction string
+type Action string
 
 const (
-	ActionNone        PetAction = ""
-	ActionShow        PetAction = "show"
-	ActionFeed        PetAction = "feed"
-	ActionPet         PetAction = "pet"
-	ActionPlay        PetAction = "play"
-	ActionBath        PetAction = "bath"
-	ActionDance       PetAction = "dance"
-	ActionSleep       PetAction = "sleep"
-	ActionHide        PetAction = "hide"
-	ActionFestiveOn   PetAction = "festive_on"
-	ActionFestiveOff  PetAction = "festive_off"
-	ActionFestiveAuto PetAction = "festive_auto"
-	ActionCoffee      PetAction = "coffee"
-	ActionFlip        PetAction = "flip"
-	ActionScare       PetAction = "scare"
-	ActionTickle      PetAction = "tickle"
-	ActionGift        PetAction = "gift"
-	ActionFireworks   PetAction = "fireworks"
-	ActionFriend      PetAction = "friend"
-	ActionStatus      PetAction = "status"
-	ActionKnock       PetAction = "knock"
+	ActionNone        Action = ""
+	ActionShow        Action = "show"
+	ActionFeed        Action = "feed"
+	ActionPet         Action = "pet"
+	ActionPlay        Action = "play"
+	ActionBath        Action = "bath"
+	ActionDance       Action = "dance"
+	ActionSleep       Action = "sleep"
+	ActionHide        Action = "hide"
+	ActionFestiveOn   Action = "festive_on"
+	ActionFestiveOff  Action = "festive_off"
+	ActionFestiveAuto Action = "festive_auto"
+	ActionCoffee      Action = "coffee"
+	ActionFlip        Action = "flip"
+	ActionScare       Action = "scare"
+	ActionTickle      Action = "tickle"
+	ActionGift        Action = "gift"
+	ActionFireworks   Action = "fireworks"
+	ActionFriend      Action = "friend"
+	ActionStatus      Action = "status"
+	ActionKnock       Action = "knock"
 )
 
 type FoodKind int
@@ -123,7 +126,7 @@ type rainDrop struct {
 }
 
 type Pet struct {
-	mode       PetMode
+	mode       Mode
 	rng        *rand.Rand
 	tick       int
 	modeTick   int
@@ -143,7 +146,7 @@ type Pet struct {
 	lastStatDecayAt   time.Time
 	lastInteractionAt time.Time
 	careXP            int
-	stage             PetStage
+	stage             Stage
 	hunger            float64
 	cleanliness       float64
 	mood              float64
@@ -201,8 +204,8 @@ type Pet struct {
 
 	// Seasonal winter / New Year snowfall & Santa hat + live weather!
 	festiveMode     FestiveMode
-	liveWeather     WeatherKind
-	weatherOverride *WeatherKind
+	liveWeather     weather.Kind
+	weatherOverride *weather.Kind
 	snow            [6]snowFlake
 	rain            [10]rainDrop
 	lightningTicks  int
@@ -211,7 +214,7 @@ type Pet struct {
 	particles []particle
 }
 
-func NewPet(seed int64, now time.Time) *Pet {
+func New(seed int64, now time.Time) *Pet {
 	rng := rand.New(rand.NewSource(seed))
 	p := &Pet{
 		mode:              ModeHidden,
@@ -239,8 +242,8 @@ func NewPet(seed int64, now time.Time) *Pet {
 func (p *Pet) initSnow() {
 	for i := range p.snow {
 		p.snow[i] = snowFlake{
-			x:     float64((i*4 + p.rng.Intn(4)) % screenW),
-			y:     float64(p.rng.Intn(screenH - 1)),
+			x:     float64((i*4 + p.rng.Intn(4)) % display.Width),
+			y:     float64(p.rng.Intn(display.Height - 1)),
 			vy:    0.09 + p.rng.Float64()*0.07,
 			phase: p.rng.Float64() * 6.28,
 			lum:   uint8(48 + p.rng.Intn(42)),
@@ -251,15 +254,15 @@ func (p *Pet) initSnow() {
 func (p *Pet) initRain() {
 	for i := range p.rain {
 		p.rain[i] = rainDrop{
-			x:   float64((i*3 + p.rng.Intn(3)) % screenW),
-			y:   float64(p.rng.Intn(screenH - 1)),
+			x:   float64((i*3 + p.rng.Intn(3)) % display.Width),
+			y:   float64(p.rng.Intn(display.Height - 1)),
 			vy:  0.85 + p.rng.Float64()*0.35,
 			lum: uint8(55 + p.rng.Intn(55)),
 		}
 	}
 }
 
-func (p *Pet) RestoreState(st PetSaveState, now time.Time) {
+func (p *Pet) RestoreState(st SaveState, now time.Time) {
 	p.bornAt = st.BornAt
 	p.lastStatDecayAt = st.LastUpdatedAt
 	p.careXP = st.CareXP
@@ -276,9 +279,9 @@ func (p *Pet) RestoreState(st PetSaveState, now time.Time) {
 	p.decayStats(now)
 }
 
-func (p *Pet) ExportState(now time.Time) PetSaveState {
+func (p *Pet) ExportState(now time.Time) SaveState {
 	p.decayStats(now)
-	return PetSaveState{
+	return SaveState{
 		BornAt:          p.bornAt,
 		LastUpdatedAt:   now,
 		CareXP:          p.careXP,
@@ -340,8 +343,8 @@ func (p *Pet) gainCare(xp int, dHunger, dClean, dMood float64, now time.Time) bo
 	return false
 }
 
-func (p *Pet) Stage() PetStage { return p.stage }
-func (p *Pet) CareXP() int       { return p.careXP }
+func (p *Pet) Stage() Stage { return p.stage }
+func (p *Pet) CareXP() int  { return p.careXP }
 func (p *Pet) Stats() (hunger, clean, mood int) {
 	return int(math.Round(p.hunger)), int(math.Round(p.cleanliness)), int(math.Round(p.mood))
 }
@@ -362,29 +365,29 @@ func (p *Pet) IsFestive(now time.Time) bool {
 	}
 }
 
-func (p *Pet) SetLiveWeather(w WeatherKind) {
+func (p *Pet) SetLiveWeather(w weather.Kind) {
 	p.liveWeather = w
 }
 
-func (p *Pet) SetWeatherOverride(w *WeatherKind) {
+func (p *Pet) SetWeatherOverride(w *weather.Kind) {
 	p.weatherOverride = w
 }
 
-func (p *Pet) EffectiveWeather(now time.Time) WeatherKind {
+func (p *Pet) EffectiveWeather(now time.Time) weather.Kind {
 	if p.weatherOverride != nil {
 		return *p.weatherOverride
 	}
-	if p.liveWeather != WeatherNone {
+	if p.liveWeather != weather.None {
 		return p.liveWeather
 	}
 	if p.IsFestive(now) {
-		return WeatherSnow
+		return weather.Snow
 	}
-	return WeatherNone
+	return weather.None
 }
 
 func (p *Pet) Active() bool    { return p.mode != ModeHidden }
-func (p *Pet) Mode() PetMode   { return p.mode }
+func (p *Pet) Mode() Mode      { return p.mode }
 func (p *Pet) Listening() bool { return p.listening }
 
 func (p *Pet) SetListening(on bool, now time.Time) {
@@ -403,11 +406,11 @@ func (p *Pet) SetMusicPlaying(on bool) {
 	p.musicPlaying = on
 }
 
-func (p *Pet) Handle(action PetAction, now time.Time) {
+func (p *Pet) Handle(action Action, now time.Time) {
 	p.HandleFood(action, FoodRandom, now)
 }
 
-func (p *Pet) HandleFood(action PetAction, food FoodKind, now time.Time) {
+func (p *Pet) HandleFood(action Action, food FoodKind, now time.Time) {
 	p.listening = false
 	p.idleEvent = idleEventNone
 	p.decayStats(now)
@@ -630,7 +633,7 @@ func (p *Pet) HandleFood(action PetAction, food FoodKind, now time.Time) {
 		p.yOffset = 0
 		p.walking = false
 		p.particles = nil
-		p.friendX = screenW + 1
+		p.friendX = display.Width + 1
 
 	case ActionStatus:
 		p.lastInteractionAt = now
@@ -809,8 +812,8 @@ func (p *Pet) spawnFireworkBurst(cx, cy float64) {
 	p.spawnSparkle(cx-1, cy-1)
 }
 
-// Step advances the simulation by one frame (~12 FPS) and returns the rendered 25x16 Frame.
-func (p *Pet) Step(now time.Time) Frame {
+// Step advances the simulation by one frame (~12 FPS) and returns the rendered 25x16 display.Frame.
+func (p *Pet) Step(now time.Time) display.Frame {
 	p.tick++
 	p.modeTick++
 	p.decayStats(now)
@@ -842,7 +845,7 @@ func (p *Pet) Step(now time.Time) Frame {
 
 	switch p.mode {
 	case ModeHidden:
-		return Frame{}
+		return display.Frame{}
 	case ModeHatching:
 		return p.stepHatching(weather, festive)
 	case ModeAlive:
@@ -880,28 +883,28 @@ func (p *Pet) Step(now time.Time) Frame {
 	case ModeEvolve:
 		return p.stepEvolve(festive)
 	default:
-		return Frame{}
+		return display.Frame{}
 	}
 }
 
-func (p *Pet) updateWeather(w WeatherKind, festive bool) {
-	if w == WeatherSnow || festive {
+func (p *Pet) updateWeather(w weather.Kind, festive bool) {
+	if w == weather.Snow || festive {
 		p.updateSnow()
 	}
-	if w == WeatherRain || w == WeatherStorm {
+	if w == weather.Rain || w == weather.Storm {
 		for i := range p.rain {
 			p.rain[i].y += p.rain[i].vy
 			p.rain[i].x -= 0.18
-			if p.rain[i].y >= float64(screenH-1) {
+			if p.rain[i].y >= float64(display.Height-1) {
 				p.rain[i].y = 0
-				p.rain[i].x = float64(p.rng.Intn(screenW))
+				p.rain[i].x = float64(p.rng.Intn(display.Width))
 			}
 			if p.rain[i].x < 0 {
-				p.rain[i].x += screenW
+				p.rain[i].x += display.Width
 			}
 		}
 	}
-	if w == WeatherStorm {
+	if w == weather.Storm {
 		if p.lightningTicks > 0 {
 			p.lightningTicks--
 		} else if p.tick >= p.nextLightning {
@@ -917,77 +920,77 @@ func (p *Pet) updateSnow() {
 	for i := range p.snow {
 		p.snow[i].y += p.snow[i].vy
 		p.snow[i].x += 0.05 * math.Sin(float64(p.tick)*0.12+p.snow[i].phase)
-		if p.snow[i].y >= float64(screenH-1) {
+		if p.snow[i].y >= float64(display.Height-1) {
 			p.snow[i].y = 0
-			p.snow[i].x = float64(p.rng.Intn(screenW))
+			p.snow[i].x = float64(p.rng.Intn(display.Width))
 		}
 		if p.snow[i].x < 0 {
-			p.snow[i].x += screenW
+			p.snow[i].x += display.Width
 		}
-		if p.snow[i].x >= screenW {
-			p.snow[i].x -= screenW
+		if p.snow[i].x >= display.Width {
+			p.snow[i].x -= display.Width
 		}
 	}
 }
 
-func (p *Pet) drawWeatherBG(f *Frame, w WeatherKind, festive bool) {
+func (p *Pet) drawWeatherBG(f *display.Frame, w weather.Kind, festive bool) {
 	switch w {
-	case WeatherStorm:
+	case weather.Storm:
 		if p.lightningTicks > 0 {
 			// Crisp zig-zag lightning bolt in upper corner + soft sky flash!
 			boltX := 19
 			if p.lightningTicks == 2 {
-				setPixel(f, boltX, 0, 255)
-				setPixel(f, boltX-1, 1, 255)
-				setPixel(f, boltX, 2, 255)
-				setPixel(f, boltX-1, 3, 255)
-				setPixel(f, boltX-2, 4, 210)
+				display.SetPixel(f, boltX, 0, 255)
+				display.SetPixel(f, boltX-1, 1, 255)
+				display.SetPixel(f, boltX, 2, 255)
+				display.SetPixel(f, boltX-1, 3, 255)
+				display.SetPixel(f, boltX-2, 4, 210)
 			} else {
-				setPixel(f, boltX, 0, 140)
-				setPixel(f, boltX-1, 1, 140)
-				setPixel(f, boltX, 2, 120)
+				display.SetPixel(f, boltX, 0, 140)
+				display.SetPixel(f, boltX-1, 1, 140)
+				display.SetPixel(f, boltX, 2, 120)
 			}
 		}
 		for _, r := range p.rain {
 			x, y := int(math.Round(r.x)), int(math.Round(r.y))
-			setPixel(f, x, y, r.lum)
-			setPixel(f, x, y-1, r.lum/2)
+			display.SetPixel(f, x, y, r.lum)
+			display.SetPixel(f, x, y-1, r.lum/2)
 		}
-	case WeatherRain:
+	case weather.Rain:
 		for _, r := range p.rain {
 			x, y := int(math.Round(r.x)), int(math.Round(r.y))
-			setPixel(f, x, y, r.lum)
-			setPixel(f, x, y-1, r.lum/2)
+			display.SetPixel(f, x, y, r.lum)
+			display.SetPixel(f, x, y-1, r.lum/2)
 		}
-	case WeatherSun:
+	case weather.Sun:
 		if (p.tick/8)%2 == 0 {
-			drawSprite(f, 20, 0, spriteSunA, false, 0.85)
+			display.DrawSprite(f, 20, 0, spriteSunA, false, 0.85)
 		} else {
-			drawSprite(f, 20, 0, spriteSunB, false, 0.85)
+			display.DrawSprite(f, 20, 0, spriteSunB, false, 0.85)
 		}
 		if festive {
 			p.drawSnow(f)
 		}
-	case WeatherNight:
-		drawSprite(f, 20, 0, spriteMoon, false, 0.9)
+	case weather.Night:
+		display.DrawSprite(f, 20, 0, spriteMoon, false, 0.9)
 		// Subtle twinkling stars in upper left sky!
 		if (p.tick/7)%2 == 0 {
-			setPixel(f, 3, 1, 80)
-			setPixel(f, 11, 2, 45)
+			display.SetPixel(f, 3, 1, 80)
+			display.SetPixel(f, 11, 2, 45)
 		} else {
-			setPixel(f, 3, 1, 40)
-			setPixel(f, 11, 2, 90)
+			display.SetPixel(f, 3, 1, 40)
+			display.SetPixel(f, 11, 2, 90)
 		}
 		if festive {
 			p.drawSnow(f)
 		}
-	case WeatherCloudy:
-		cx := ((p.tick / 18) % (screenW + 7)) - 7
-		drawSprite(f, cx, 0, spriteCloud, false, 0.9)
+	case weather.Cloudy:
+		cx := ((p.tick / 18) % (display.Width + 7)) - 7
+		display.DrawSprite(f, cx, 0, spriteCloud, false, 0.9)
 		if festive {
 			p.drawSnow(f)
 		}
-	case WeatherSnow:
+	case weather.Snow:
 		p.drawSnow(f)
 	default:
 		if festive {
@@ -996,35 +999,35 @@ func (p *Pet) drawWeatherBG(f *Frame, w WeatherKind, festive bool) {
 	}
 }
 
-func (p *Pet) drawSnow(f *Frame) {
+func (p *Pet) drawSnow(f *display.Frame) {
 	for _, s := range p.snow {
 		x := int(math.Round(s.x))
 		y := int(math.Round(s.y))
-		setPixel(f, x, y, s.lum)
+		display.SetPixel(f, x, y, s.lum)
 	}
 }
 
 // drawHeadwear renders weather/seasonal/evolution headwear cleanly without overlaps:
 // Umbrella (rain/storm) > Santa hat (holiday) > Royal crown (stage 3), plus sunny shades!
-func (p *Pet) drawHeadwear(f *Frame, ix, iy int, flipX bool, w WeatherKind, festive bool, allowUmbrella, allowShades bool) {
+func (p *Pet) drawHeadwear(f *display.Frame, ix, iy int, flipX bool, w weather.Kind, festive bool, allowUmbrella, allowShades bool) {
 	isBaby := p.stage == StageBaby
-	if allowUmbrella && (w == WeatherRain || w == WeatherStorm) {
+	if allowUmbrella && (w == weather.Rain || w == weather.Storm) {
 		ux := ix
 		if isBaby {
 			ux = ix - 1
 		}
-		drawSprite(f, ux, iy-5, spriteUmbrella, false, 1.0)
+		display.DrawSprite(f, ux, iy-5, spriteUmbrella, false, 1.0)
 	} else if festive {
 		hx := ix + 2
 		if isBaby {
 			hx = ix + 1
 		}
-		drawSprite(f, hx, iy-3, spriteSantaHat, flipX, 1.0)
+		display.DrawSprite(f, hx, iy-3, spriteSantaHat, flipX, 1.0)
 	} else if p.stage == StageRoyal {
-		drawSprite(f, ix+3, iy-2, spriteCrown, false, 1.0)
+		display.DrawSprite(f, ix+3, iy-2, spriteCrown, false, 1.0)
 	}
-	if allowShades && w == WeatherSun && !isBaby {
-		drawSprite(f, ix+1, iy+2, spriteSunglasses, false, 1.0)
+	if allowShades && w == weather.Sun && !isBaby {
+		display.DrawSprite(f, ix+1, iy+2, spriteSunglasses, false, 1.0)
 	}
 }
 
@@ -1058,40 +1061,40 @@ func (p *Pet) updateParticles() {
 	}
 }
 
-func (p *Pet) drawParticles(f *Frame) {
+func (p *Pet) drawParticles(f *display.Frame) {
 	for _, pt := range p.particles {
 		life := 1.0 - float64(pt.age)/float64(pt.maxAge)
 		scale := math.Min(1.0, life*1.6)
 		x, y := int(math.Round(pt.x)), int(math.Round(pt.y))
 		switch pt.kind {
 		case partHeart:
-			drawSprite(f, x, y, spriteHeart, false, scale)
+			display.DrawSprite(f, x, y, spriteHeart, false, scale)
 		case partMiniHeart:
-			drawSprite(f, x, y, spriteMiniHeart, false, scale)
+			display.DrawSprite(f, x, y, spriteMiniHeart, false, scale)
 		case partSparkle:
-			drawSprite(f, x, y, spriteSparkle, false, scale)
+			display.DrawSprite(f, x, y, spriteSparkle, false, scale)
 		case partZBig:
-			drawSprite(f, x, y, spriteZBig, false, scale)
+			display.DrawSprite(f, x, y, spriteZBig, false, scale)
 		case partZSmall:
-			drawSprite(f, x, y, spriteZSmall, false, scale)
+			display.DrawSprite(f, x, y, spriteZSmall, false, scale)
 		case partNoteA:
-			drawSprite(f, x, y, spriteNoteA, false, scale)
+			display.DrawSprite(f, x, y, spriteNoteA, false, scale)
 		case partNoteB:
-			drawSprite(f, x, y, spriteNoteB, false, scale)
+			display.DrawSprite(f, x, y, spriteNoteB, false, scale)
 		case partBubbleSmall:
-			drawSprite(f, x, y, spriteBubbleSmall, false, scale)
+			display.DrawSprite(f, x, y, spriteBubbleSmall, false, scale)
 		case partBubbleBig:
-			drawSprite(f, x, y, spriteBubbleBig, false, scale)
+			display.DrawSprite(f, x, y, spriteBubbleBig, false, scale)
 		case partDot:
-			setPixel(f, x, y, scaleBrightness(220, scale))
+			display.SetPixel(f, x, y, display.ScaleBrightness(220, scale))
 		case partFirework:
-			setPixel(f, x, y, scaleBrightness(255, scale))
+			display.SetPixel(f, x, y, display.ScaleBrightness(255, scale))
 		}
 	}
 }
 
-func drawGround(f *Frame) {
-	for x := 0; x < screenW; x++ {
+func drawGround(f *display.Frame) {
+	for x := 0; x < display.Width; x++ {
 		if x%2 == 0 {
 			f[15][x] = 42
 		} else {
@@ -1100,16 +1103,16 @@ func drawGround(f *Frame) {
 	}
 }
 
-func drawEqualizerGround(f *Frame, tick int) {
-	for x := 0; x < screenW; x++ {
+func drawEqualizerGround(f *display.Frame, tick int) {
+	for x := 0; x < display.Width; x++ {
 		wave := 0.5 + 0.5*math.Sin(float64(tick)*0.55+float64(x)*0.75)
 		f[15][x] = uint8(24 + wave*110)
 	}
 }
 
-func (p *Pet) stepListening(w WeatherKind, festive bool) Frame {
+func (p *Pet) stepListening(w weather.Kind, festive bool) display.Frame {
 	p.listenTick++
-	var f Frame
+	var f display.Frame
 	p.drawWeatherBG(&f, w, festive)
 	drawGround(&f)
 
@@ -1122,14 +1125,14 @@ func (p *Pet) stepListening(w WeatherKind, festive bool) Frame {
 	}
 	iy := 6
 	if (p.listenTick/6)%2 == 0 {
-		drawSprite(&f, ix, iy, spriteListenA, false, 1.0)
+		display.DrawSprite(&f, ix, iy, spriteListenA, false, 1.0)
 	} else {
-		drawSprite(&f, ix, iy, spriteListenB, false, 1.0)
+		display.DrawSprite(&f, ix, iy, spriteListenB, false, 1.0)
 	}
 	p.drawHeadwear(&f, ix, iy, false, w, festive, false, false)
 
 	qx := ix + 11
-	if qx > screenW-4 {
+	if qx > display.Width-4 {
 		qx = ix - 4
 	}
 	if qx < 0 {
@@ -1139,31 +1142,31 @@ func (p *Pet) stepListening(w WeatherKind, festive bool) Frame {
 	if (p.listenTick/4)%2 == 1 {
 		qy = 0
 	}
-	drawSprite(&f, qx, qy, spriteQuestion, false, 1.0)
+	display.DrawSprite(&f, qx, qy, spriteQuestion, false, 1.0)
 	p.drawParticles(&f)
 	return f
 }
 
-func (p *Pet) stepHatching(w WeatherKind, festive bool) Frame {
-	var f Frame
+func (p *Pet) stepHatching(w weather.Kind, festive bool) display.Frame {
+	var f display.Frame
 	p.drawWeatherBG(&f, w, festive)
 	drawGround(&f)
 	cx := 8
 	switch {
 	case p.modeTick < 8:
-		drawSprite(&f, cx, 6, spriteEgg, false, 1.0)
+		display.DrawSprite(&f, cx, 6, spriteEgg, false, 1.0)
 	case p.modeTick < 14:
 		dx := -1
 		if (p.modeTick/2)%2 == 0 {
 			dx = 1
 		}
-		drawSprite(&f, cx+dx, 6, spriteEgg, false, 1.0)
+		display.DrawSprite(&f, cx+dx, 6, spriteEgg, false, 1.0)
 	case p.modeTick < 22:
 		dx := 0
 		if p.modeTick%2 == 0 {
 			dx = 1
 		}
-		drawSprite(&f, cx+dx, 6, spriteEggCrack, false, 1.0)
+		display.DrawSprite(&f, cx+dx, 6, spriteEggCrack, false, 1.0)
 	case p.modeTick < 28:
 		if p.modeTick == 22 {
 			p.spawnSparkle(5, 3)
@@ -1173,12 +1176,12 @@ func (p *Pet) stepHatching(w WeatherKind, festive bool) Frame {
 		off := p.modeTick - 22
 		fade := math.Max(0, 1.0-float64(off)/6.0)
 		if p.stage == StageBaby {
-			drawSprite(&f, 8, 9-off/2, spriteBabyHappy, false, 1.0)
+			display.DrawSprite(&f, 8, 9-off/2, spriteBabyHappy, false, 1.0)
 		} else {
-			drawSprite(&f, 7, 7-off/2, spriteHappyA, false, 1.0)
+			display.DrawSprite(&f, 7, 7-off/2, spriteHappyA, false, 1.0)
 		}
-		drawSprite(&f, cx-off, 3-off, spriteShellTop, false, fade)
-		drawSprite(&f, cx+off, 12, spriteShellBottom, false, fade)
+		display.DrawSprite(&f, cx-off, 3-off, spriteShellTop, false, fade)
+		display.DrawSprite(&f, cx+off, 12, spriteShellBottom, false, fade)
 	default:
 		p.mode = ModeHappy
 		p.modeTick = 0
@@ -1218,24 +1221,24 @@ func (p *Pet) startRandomIdleEvent(now time.Time) {
 			p.butterflyX = -2
 			p.butterflyDir = 1
 		} else {
-			p.butterflyX = screenW + 1
+			p.butterflyX = display.Width + 1
 			p.butterflyDir = -1
 		}
 		p.butterflyY = 2.5
 	}
 }
 
-func (p *Pet) stepIdleEvent(w WeatherKind, festive bool) (Frame, bool) {
+func (p *Pet) stepIdleEvent(w weather.Kind, festive bool) (display.Frame, bool) {
 	p.idleEventTick++
-	var f Frame
+	var f display.Frame
 
 	if p.idleEvent == idleEventKnock {
 		// Full-screen 25x16 close-up face pressing up against the LED glass + tapping twice!
 		blink := (p.idleEventTick >= 10 && p.idleEventTick <= 13) || (p.idleEventTick >= 32 && p.idleEventTick <= 35)
 		if blink {
-			drawSprite(&f, 0, 0, spriteCloseupBlink, false, 1.0)
+			display.DrawSprite(&f, 0, 0, spriteCloseupBlink, false, 1.0)
 		} else {
-			drawSprite(&f, 0, 0, spriteCloseupOpen, false, 1.0)
+			display.DrawSprite(&f, 0, 0, spriteCloseupOpen, false, 1.0)
 		}
 		// Two cute paw taps at ticks 14..21 and 26..33 with impact ripples!
 		tap1 := p.idleEventTick >= 14 && p.idleEventTick <= 21
@@ -1244,11 +1247,11 @@ func (p *Pet) stepIdleEvent(w WeatherKind, festive bool) (Frame, bool) {
 			py := 11
 			if p.idleEventTick == 16 || p.idleEventTick == 17 || p.idleEventTick == 28 || p.idleEventTick == 29 {
 				py = 10 // paw taps glass!
-				setPixel(&f, 16, 9, 255)
-				setPixel(&f, 22, 9, 255)
-				setPixel(&f, 19, 8, 255)
+				display.SetPixel(&f, 16, 9, 255)
+				display.SetPixel(&f, 22, 9, 255)
+				display.SetPixel(&f, 19, 8, 255)
 			}
-			drawSprite(&f, 17, py, spritePaw, false, 1.0)
+			display.DrawSprite(&f, 17, py, spritePaw, false, 1.0)
 		}
 		if p.idleEventTick >= 44 {
 			p.idleEvent = idleEventNone
@@ -1296,21 +1299,21 @@ func (p *Pet) stepIdleEvent(w WeatherKind, festive bool) (Frame, bool) {
 		ix := int(math.Round(p.x))
 		iy := 7 + yOff
 		if yOff < 0 {
-			drawSprite(&f, ix, iy, spriteHappyA, false, 1.0)
+			display.DrawSprite(&f, ix, iy, spriteHappyA, false, 1.0)
 		} else if (p.tick/3)%2 == 0 {
-			drawSprite(&f, ix, iy, spriteWalkA, p.facingLeft, 1.0)
+			display.DrawSprite(&f, ix, iy, spriteWalkA, p.facingLeft, 1.0)
 		} else {
-			drawSprite(&f, ix, iy-1, spriteWalkB, p.facingLeft, 1.0)
+			display.DrawSprite(&f, ix, iy-1, spriteWalkB, p.facingLeft, 1.0)
 		}
 		p.drawHeadwear(&f, ix, iy, p.facingLeft, w, festive, false, true)
 		bx, by := int(math.Round(p.butterflyX)), int(math.Round(p.butterflyY))
 		if (p.idleEventTick/2)%2 == 0 {
-			drawSprite(&f, bx, by, spriteButterflyA, false, 1.0)
+			display.DrawSprite(&f, bx, by, spriteButterflyA, false, 1.0)
 		} else {
-			drawSprite(&f, bx, by, spriteButterflyB, false, 1.0)
+			display.DrawSprite(&f, bx, by, spriteButterflyB, false, 1.0)
 		}
 		p.drawParticles(&f)
-		if p.idleEventTick >= 56 || (p.butterflyDir > 0 && p.butterflyX > screenW+2) || (p.butterflyDir < 0 && p.butterflyX < -4) {
+		if p.idleEventTick >= 56 || (p.butterflyDir > 0 && p.butterflyX > display.Width+2) || (p.butterflyDir < 0 && p.butterflyX < -4) {
 			p.idleEvent = idleEventNone
 			p.nextRoam = p.tick + 24
 		}
@@ -1320,9 +1323,9 @@ func (p *Pet) stepIdleEvent(w WeatherKind, festive bool) (Frame, bool) {
 		ix := int(math.Round(p.x))
 		iy := 7
 		if p.idleEventTick < 5 || p.idleEventTick > 21 {
-			drawSprite(&f, ix, iy, spriteBlink, false, 1.0)
+			display.DrawSprite(&f, ix, iy, spriteBlink, false, 1.0)
 		} else {
-			drawSprite(&f, ix, iy, spriteYawn, false, 1.0)
+			display.DrawSprite(&f, ix, iy, spriteYawn, false, 1.0)
 		}
 		p.drawHeadwear(&f, ix, iy, false, w, festive, true, false)
 		p.drawParticles(&f)
@@ -1337,7 +1340,7 @@ func (p *Pet) stepIdleEvent(w WeatherKind, festive bool) (Frame, bool) {
 		iy := 7
 		switch {
 		case p.idleEventTick < 10:
-			drawSprite(&f, ix, iy, spriteScrunch, false, 1.0)
+			display.DrawSprite(&f, ix, iy, spriteScrunch, false, 1.0)
 		case p.idleEventTick == 10:
 			dir := 1.0
 			puffX := p.x + 10
@@ -1348,11 +1351,11 @@ func (p *Pet) stepIdleEvent(w WeatherKind, festive bool) (Frame, bool) {
 			p.spawnSplash(puffX, 10, dir*0.95)
 			p.spawnSplash(puffX, 11, dir*0.75)
 			p.spawnSplash(puffX, 9, dir*0.6)
-			drawSprite(&f, ix-int(dir), iy-1, spriteHappyB, false, 1.0)
+			display.DrawSprite(&f, ix-int(dir), iy-1, spriteHappyB, false, 1.0)
 		case p.idleEventTick < 16:
-			drawSprite(&f, ix, iy, spriteBlink, false, 1.0)
+			display.DrawSprite(&f, ix, iy, spriteBlink, false, 1.0)
 		default:
-			drawSprite(&f, ix, iy, spriteIdle, false, 1.0)
+			display.DrawSprite(&f, ix, iy, spriteIdle, false, 1.0)
 		}
 		p.drawHeadwear(&f, ix, iy, false, w, festive, false, false)
 		p.drawParticles(&f)
@@ -1373,9 +1376,9 @@ func (p *Pet) stepIdleEvent(w WeatherKind, festive bool) (Frame, bool) {
 			p.spawnBubble(bx, 6, p.idleEventTick == 14)
 		}
 		if p.idleEventTick%10 < 4 {
-			drawSprite(&f, ix, iy, spriteHappyB, false, 1.0)
+			display.DrawSprite(&f, ix, iy, spriteHappyB, false, 1.0)
 		} else {
-			drawSprite(&f, ix, iy, spriteIdle, false, 1.0)
+			display.DrawSprite(&f, ix, iy, spriteIdle, false, 1.0)
 		}
 		p.drawHeadwear(&f, ix, iy, false, w, festive, true, true)
 		p.drawParticles(&f)
@@ -1388,7 +1391,7 @@ func (p *Pet) stepIdleEvent(w WeatherKind, festive bool) (Frame, bool) {
 	return f, false
 }
 
-func (p *Pet) stepAlive(now time.Time, w WeatherKind, festive bool) Frame {
+func (p *Pet) stepAlive(now time.Time, w weather.Kind, festive bool) display.Frame {
 	if p.pendingEvolve {
 		p.pendingEvolve = false
 		p.startEvolve()
@@ -1408,7 +1411,7 @@ func (p *Pet) stepAlive(now time.Time, w WeatherKind, festive bool) Frame {
 		}
 	}
 
-	var f Frame
+	var f display.Frame
 	p.drawWeatherBG(&f, w, festive)
 	drawGround(&f)
 
@@ -1472,7 +1475,7 @@ func (p *Pet) stepAlive(now time.Time, w WeatherKind, festive bool) Frame {
 
 	// Cute flinch during storm lightning flash!
 	if p.lightningTicks > 0 {
-		drawSprite(&f, ix, 6, spriteScared, false, 1.0)
+		display.DrawSprite(&f, ix, 6, spriteScared, false, 1.0)
 		p.drawParticles(&f)
 		return f
 	}
@@ -1482,17 +1485,17 @@ func (p *Pet) stepAlive(now time.Time, w WeatherKind, festive bool) Frame {
 		hatY := iy
 		if p.walking {
 			if (p.tick/3)%2 == 0 {
-				drawSprite(&f, ix+1, iy, spriteBabyWalkA, p.facingLeft, 1.0)
+				display.DrawSprite(&f, ix+1, iy, spriteBabyWalkA, p.facingLeft, 1.0)
 			} else {
 				hatY = iy - 1
-				drawSprite(&f, ix+1, iy-1, spriteBabyWalkB, p.facingLeft, 1.0)
+				display.DrawSprite(&f, ix+1, iy-1, spriteBabyWalkB, p.facingLeft, 1.0)
 			}
 		} else if p.hopTick > 2 {
-			drawSprite(&f, ix+1, iy, spriteBabyHappy, false, 1.0)
+			display.DrawSprite(&f, ix+1, iy, spriteBabyHappy, false, 1.0)
 		} else if p.tick < p.blinkUntil {
-			drawSprite(&f, ix+1, iy, spriteBabyBlink, false, 1.0)
+			display.DrawSprite(&f, ix+1, iy, spriteBabyBlink, false, 1.0)
 		} else {
-			drawSprite(&f, ix+1, iy, spriteBabyIdle, false, 1.0)
+			display.DrawSprite(&f, ix+1, iy, spriteBabyIdle, false, 1.0)
 		}
 		p.drawHeadwear(&f, ix+1, hatY, p.walking && p.facingLeft, w, festive, true, false)
 	} else {
@@ -1502,35 +1505,35 @@ func (p *Pet) stepAlive(now time.Time, w WeatherKind, festive bool) Frame {
 		if p.walking {
 			allowShades = false
 			if (p.tick/3)%2 == 0 {
-				drawSprite(&f, ix, iy, spriteWalkA, p.facingLeft, 1.0)
+				display.DrawSprite(&f, ix, iy, spriteWalkA, p.facingLeft, 1.0)
 			} else {
 				hatY = iy - 1
-				drawSprite(&f, ix, iy-1, spriteWalkB, p.facingLeft, 1.0)
+				display.DrawSprite(&f, ix, iy-1, spriteWalkB, p.facingLeft, 1.0)
 			}
 		} else if p.hopTick > 2 {
 			allowShades = false
-			drawSprite(&f, ix, iy, spriteHappyA, false, 1.0)
+			display.DrawSprite(&f, ix, iy, spriteHappyA, false, 1.0)
 		} else if p.tick < p.blinkUntil {
 			allowShades = false
-			drawSprite(&f, ix, iy, spriteBlink, false, 1.0)
+			display.DrawSprite(&f, ix, iy, spriteBlink, false, 1.0)
 		} else if hungry {
-			drawSprite(&f, ix, iy, spriteHungry, false, 1.0)
+			display.DrawSprite(&f, ix, iy, spriteHungry, false, 1.0)
 		} else {
-			drawSprite(&f, ix, iy, spriteIdle, false, 1.0)
+			display.DrawSprite(&f, ix, iy, spriteIdle, false, 1.0)
 		}
 		p.drawHeadwear(&f, ix, hatY, p.walking && p.facingLeft, w, festive, true, allowShades)
 	}
 
-	if hungry && w != WeatherSun && w != WeatherNight {
+	if hungry && w != weather.Sun && w != weather.Night {
 		pulse := 0.45 + 0.55*math.Abs(math.Sin(float64(p.tick)*0.15))
-		drawSprite(&f, 20, 0, spriteFoodFull, false, pulse)
+		display.DrawSprite(&f, 20, 0, spriteFoodFull, false, pulse)
 	}
 
 	p.drawParticles(&f)
 	return f
 }
 
-func (p *Pet) drawFood(f *Frame, x, y, bites int) {
+func (p *Pet) drawFood(f *display.Frame, x, y, bites int) {
 	var rows []string
 	switch p.foodKind {
 	case FoodFish:
@@ -1571,14 +1574,14 @@ func (p *Pet) drawFood(f *Frame, x, y, bites int) {
 			rows = spriteFoodTiny
 		}
 	}
-	drawSprite(f, x, y, rows, false, 1.0)
+	display.DrawSprite(f, x, y, rows, false, 1.0)
 	if p.foodKind == FoodCake && bites == 0 && p.tick%4 < 2 {
-		setPixel(f, x+2, y, 160)
+		display.SetPixel(f, x+2, y, 160)
 	}
 }
 
-func (p *Pet) stepFeeding(w WeatherKind, festive bool) Frame {
-	var f Frame
+func (p *Pet) stepFeeding(w weather.Kind, festive bool) display.Frame {
+	var f display.Frame
 	p.drawWeatherBG(&f, w, festive)
 	drawGround(&f)
 
@@ -1591,7 +1594,7 @@ func (p *Pet) stepFeeding(w WeatherKind, festive bool) Frame {
 		}
 		p.facingLeft = p.foodX < p.x
 		ix := int(math.Round(p.x))
-		drawSprite(&f, ix, 7, spriteIdle, false, 1.0)
+		display.DrawSprite(&f, ix, 7, spriteIdle, false, 1.0)
 		p.drawHeadwear(&f, ix, 7, false, w, festive, false, false)
 		p.drawFood(&f, int(math.Round(p.foodX)), int(math.Round(p.foodY)), 0)
 
@@ -1623,10 +1626,10 @@ func (p *Pet) stepFeeding(w WeatherKind, festive bool) Frame {
 		ix := int(math.Round(p.x))
 		hatY := 7
 		if (p.tick/2)%2 == 0 {
-			drawSprite(&f, ix, 7, spriteWalkA, p.facingLeft, 1.0)
+			display.DrawSprite(&f, ix, 7, spriteWalkA, p.facingLeft, 1.0)
 		} else {
 			hatY = 6
-			drawSprite(&f, ix, 6, spriteWalkB, p.facingLeft, 1.0)
+			display.DrawSprite(&f, ix, 6, spriteWalkB, p.facingLeft, 1.0)
 		}
 		p.drawHeadwear(&f, ix, hatY, p.facingLeft, w, festive, false, false)
 		p.drawFood(&f, int(math.Round(p.foodX)), 10, 0)
@@ -1641,9 +1644,9 @@ func (p *Pet) stepFeeding(w WeatherKind, festive bool) Frame {
 			p.spawnCrumb(cx, 11)
 		}
 		if openMouth {
-			drawSprite(&f, ix, 7, spriteEatOpen, p.facingLeft, 1.0)
+			display.DrawSprite(&f, ix, 7, spriteEatOpen, p.facingLeft, 1.0)
 		} else {
-			drawSprite(&f, ix, 7, spriteEatClose, p.facingLeft, 1.0)
+			display.DrawSprite(&f, ix, 7, spriteEatClose, p.facingLeft, 1.0)
 		}
 		p.drawHeadwear(&f, ix, 7, p.facingLeft, w, festive, false, false)
 		if p.foodBites < 3 {
@@ -1668,21 +1671,21 @@ func (p *Pet) stepFeeding(w WeatherKind, festive bool) Frame {
 	return f
 }
 
-func (p *Pet) stepBathing(now time.Time, w WeatherKind, festive bool) Frame {
-	var f Frame
+func (p *Pet) stepBathing(now time.Time, w weather.Kind, festive bool) display.Frame {
+	var f display.Frame
 	drawGround(&f)
 
 	ix := int(math.Round(p.x))
 	switch {
 	case p.modeTick <= 38:
-		drawSprite(&f, ix+1, 0, spriteShowerHead, false, 1.0)
+		display.DrawSprite(&f, ix+1, 0, spriteShowerHead, false, 1.0)
 		for col := 0; col < 5; col++ {
 			wx := ix + 2 + col*2
 			offset := (p.modeTick*2 + col*3) % 13
 			for dy := 0; dy < 13; dy += 4 {
 				wy := 2 + (dy+offset)%13
 				lum := uint8(85 + ((col+wy)%3)*55)
-				setPixel(&f, wx, wy, lum)
+				display.SetPixel(&f, wx, wy, lum)
 			}
 		}
 		dx := 0
@@ -1690,9 +1693,9 @@ func (p *Pet) stepBathing(now time.Time, w WeatherKind, festive bool) Frame {
 			dx = 1
 		}
 		if (p.modeTick/4)%2 == 0 {
-			drawSprite(&f, ix+dx, 7, spriteBathA, false, 1.0)
+			display.DrawSprite(&f, ix+dx, 7, spriteBathA, false, 1.0)
 		} else {
-			drawSprite(&f, ix+dx, 7, spriteBathB, false, 1.0)
+			display.DrawSprite(&f, ix+dx, 7, spriteBathB, false, 1.0)
 		}
 		if p.modeTick%6 == 2 {
 			side := -1.0
@@ -1707,7 +1710,7 @@ func (p *Pet) stepBathing(now time.Time, w WeatherKind, festive bool) Frame {
 		if (p.modeTick/2)%2 == 0 {
 			dx = 1
 		}
-		drawSprite(&f, ix+dx, 7, spriteBlink, false, 1.0)
+		display.DrawSprite(&f, ix+dx, 7, spriteBlink, false, 1.0)
 		if p.modeTick%4 == 0 {
 			p.spawnSplash(p.x, 9, -0.85)
 			p.spawnSplash(p.x+10, 9, 0.85)
@@ -1720,9 +1723,9 @@ func (p *Pet) stepBathing(now time.Time, w WeatherKind, festive bool) Frame {
 			p.spawnHeart(p.x+4, 3)
 		}
 		if (p.modeTick/3)%2 == 0 {
-			drawSprite(&f, ix, 6, spriteHappyA, false, 1.0)
+			display.DrawSprite(&f, ix, 6, spriteHappyA, false, 1.0)
 		} else {
-			drawSprite(&f, ix, 7, spriteHappyB, false, 1.0)
+			display.DrawSprite(&f, ix, 7, spriteHappyB, false, 1.0)
 		}
 
 	default:
@@ -1736,8 +1739,8 @@ func (p *Pet) stepBathing(now time.Time, w WeatherKind, festive bool) Frame {
 	return f
 }
 
-func (p *Pet) stepPlaying(w WeatherKind, festive bool) Frame {
-	var f Frame
+func (p *Pet) stepPlaying(w weather.Kind, festive bool) display.Frame {
+	var f display.Frame
 	p.drawWeatherBG(&f, w, festive)
 	drawGround(&f)
 
@@ -1801,20 +1804,20 @@ func (p *Pet) stepPlaying(w WeatherKind, festive bool) Frame {
 	iy := 7 + yOff
 	hatY := iy
 	if yOff < 0 {
-		drawSprite(&f, ix, iy, spriteHappyA, false, 1.0)
+		display.DrawSprite(&f, ix, iy, spriteHappyA, false, 1.0)
 	} else if moving {
 		if (p.tick/2)%2 == 0 {
-			drawSprite(&f, ix, iy, spriteWalkA, p.facingLeft, 1.0)
+			display.DrawSprite(&f, ix, iy, spriteWalkA, p.facingLeft, 1.0)
 		} else {
 			hatY = iy - 1
-			drawSprite(&f, ix, iy-1, spriteWalkB, p.facingLeft, 1.0)
+			display.DrawSprite(&f, ix, iy-1, spriteWalkB, p.facingLeft, 1.0)
 		}
 	} else {
-		drawSprite(&f, ix, iy, spriteIdle, false, 1.0)
+		display.DrawSprite(&f, ix, iy, spriteIdle, false, 1.0)
 	}
 	p.drawHeadwear(&f, ix, hatY, moving && p.facingLeft, w, festive, false, false)
 
-	drawSprite(&f, int(math.Round(p.ballX)), int(math.Round(p.ballY)), spriteBall, false, 1.0)
+	display.DrawSprite(&f, int(math.Round(p.ballX)), int(math.Round(p.ballY)), spriteBall, false, 1.0)
 	p.drawParticles(&f)
 
 	if p.playBounces >= 4 || p.modeTick >= 84 {
@@ -1825,7 +1828,7 @@ func (p *Pet) stepPlaying(w WeatherKind, festive bool) Frame {
 	return f
 }
 
-func (p *Pet) stepDancing(now time.Time, w WeatherKind, festive bool) Frame {
+func (p *Pet) stepDancing(now time.Time, w weather.Kind, festive bool) display.Frame {
 	if p.manualDanceTicks > 0 {
 		p.manualDanceTicks--
 	}
@@ -1836,7 +1839,7 @@ func (p *Pet) stepDancing(now time.Time, w WeatherKind, festive bool) Frame {
 		return p.stepAlive(now, w, festive)
 	}
 
-	var f Frame
+	var f display.Frame
 	p.drawWeatherBG(&f, w, festive)
 	drawEqualizerGround(&f, p.tick)
 
@@ -1857,9 +1860,9 @@ func (p *Pet) stepDancing(now time.Time, w WeatherKind, festive bool) Frame {
 	ix := baseX + sway
 
 	if (p.modeTick/3)%2 == 0 {
-		drawSprite(&f, ix, 6, spriteDanceA, false, 1.0)
+		display.DrawSprite(&f, ix, 6, spriteDanceA, false, 1.0)
 	} else {
-		drawSprite(&f, ix, 6, spriteDanceB, false, 1.0)
+		display.DrawSprite(&f, ix, 6, spriteDanceB, false, 1.0)
 	}
 
 	if p.modeTick%10 == 2 {
@@ -1870,8 +1873,8 @@ func (p *Pet) stepDancing(now time.Time, w WeatherKind, festive bool) Frame {
 				nx = 0
 			}
 		}
-		if nx > screenW-5 {
-			nx = screenW - 5
+		if nx > display.Width-5 {
+			nx = display.Width - 5
 		}
 		p.spawnMusicNote(nx, 4, (p.modeTick/10)%2 == 0)
 	}
@@ -1880,8 +1883,8 @@ func (p *Pet) stepDancing(now time.Time, w WeatherKind, festive bool) Frame {
 	return f
 }
 
-func (p *Pet) stepCoffee(w WeatherKind, festive bool) Frame {
-	var f Frame
+func (p *Pet) stepCoffee(w weather.Kind, festive bool) display.Frame {
+	var f display.Frame
 	p.drawWeatherBG(&f, w, festive)
 	drawGround(&f)
 
@@ -1890,19 +1893,19 @@ func (p *Pet) stepCoffee(w WeatherKind, festive bool) Frame {
 		// Stage 0: sipping hot steaming coffee mug!
 		ix := int(math.Round(p.x))
 		if (p.modeTick/3)%2 == 0 {
-			drawSprite(&f, ix, 7, spriteEatOpen, false, 1.0)
+			display.DrawSprite(&f, ix, 7, spriteEatOpen, false, 1.0)
 		} else {
-			drawSprite(&f, ix, 7, spriteEatClose, false, 1.0)
+			display.DrawSprite(&f, ix, 7, spriteEatClose, false, 1.0)
 		}
 		mx := ix + 11
-		if mx > screenW-5 {
+		if mx > display.Width-5 {
 			mx = ix - 5
 		}
-		drawSprite(&f, mx, 11, spriteCoffee, false, 1.0)
+		display.DrawSprite(&f, mx, 11, spriteCoffee, false, 1.0)
 		// Rising steam!
 		sy := 9 - (p.modeTick % 3)
-		setPixel(&f, mx+1, sy, 140)
-		setPixel(&f, mx+3, sy-1, 110)
+		display.SetPixel(&f, mx+1, sy, 140)
+		display.SetPixel(&f, mx+3, sy-1, 110)
 		p.drawHeadwear(&f, ix, 7, false, w, festive, false, false)
 
 	case p.modeTick <= 66:
@@ -1920,18 +1923,18 @@ func (p *Pet) stepCoffee(w WeatherKind, festive bool) Frame {
 		p.facingLeft = p.coffeeDir < 0
 		ix := int(math.Round(p.x))
 		if p.modeTick%2 == 0 {
-			drawSprite(&f, ix, 7, spriteWalkA, p.facingLeft, 1.0)
+			display.DrawSprite(&f, ix, 7, spriteWalkA, p.facingLeft, 1.0)
 		} else {
-			drawSprite(&f, ix, 5, spriteWalkB, p.facingLeft, 1.0)
+			display.DrawSprite(&f, ix, 5, spriteWalkB, p.facingLeft, 1.0)
 		}
 		// Speed trail lines behind pet!
 		trailX := ix - 3
 		if p.facingLeft {
 			trailX = ix + 12
 		}
-		setPixel(&f, trailX, 9, 170)
-		setPixel(&f, trailX+1, 9, 90)
-		setPixel(&f, trailX, 12, 150)
+		display.SetPixel(&f, trailX, 9, 170)
+		display.SetPixel(&f, trailX+1, 9, 90)
+		display.SetPixel(&f, trailX, 12, 150)
 		if p.modeTick%3 == 0 {
 			p.spawnSplash(float64(ix+5), 14, -p.coffeeDir*0.8)
 		}
@@ -1941,9 +1944,9 @@ func (p *Pet) stepCoffee(w WeatherKind, festive bool) Frame {
 		// Stage 2: breathless happy pant!
 		ix := int(math.Round(p.x))
 		if (p.modeTick/3)%2 == 0 {
-			drawSprite(&f, ix, 7, spriteHappyA, false, 1.0)
+			display.DrawSprite(&f, ix, 7, spriteHappyA, false, 1.0)
 		} else {
-			drawSprite(&f, ix, 7, spriteHappyB, false, 1.0)
+			display.DrawSprite(&f, ix, 7, spriteHappyB, false, 1.0)
 		}
 		p.drawHeadwear(&f, ix, 7, false, w, festive, false, false)
 
@@ -1957,8 +1960,8 @@ func (p *Pet) stepCoffee(w WeatherKind, festive bool) Frame {
 	return f
 }
 
-func (p *Pet) stepFlip(w WeatherKind, festive bool) Frame {
-	var f Frame
+func (p *Pet) stepFlip(w weather.Kind, festive bool) display.Frame {
+	var f display.Frame
 	p.drawWeatherBG(&f, w, festive)
 	drawGround(&f)
 
@@ -1966,22 +1969,22 @@ func (p *Pet) stepFlip(w WeatherKind, festive bool) Frame {
 	switch {
 	case p.modeTick <= 6:
 		// Crouch to build power!
-		drawSprite(&f, ix, 8, spriteScrunch, false, 1.0)
+		display.DrawSprite(&f, ix, 8, spriteScrunch, false, 1.0)
 	case p.modeTick <= 9:
 		// Launch up!
-		drawSprite(&f, ix, 4, spriteHappyA, false, 1.0)
+		display.DrawSprite(&f, ix, 4, spriteHappyA, false, 1.0)
 	case p.modeTick <= 13:
 		// 90° spin
-		drawSprite(&f, ix, 1, spriteFlip90, false, 1.0)
+		display.DrawSprite(&f, ix, 1, spriteFlip90, false, 1.0)
 	case p.modeTick <= 17:
 		// 180° upside down at apex!
 		if p.modeTick == 15 {
 			p.spawnSparkle(p.x+4, 10)
 		}
-		drawSprite(&f, ix, 0, spriteFlip180, false, 1.0)
+		display.DrawSprite(&f, ix, 0, spriteFlip180, false, 1.0)
 	case p.modeTick <= 21:
 		// 270° spin coming down!
-		drawSprite(&f, ix, 2, spriteFlip270, false, 1.0)
+		display.DrawSprite(&f, ix, 2, spriteFlip270, false, 1.0)
 	case p.modeTick <= 24:
 		// Hero landing + starburst!
 		if p.modeTick == 22 {
@@ -1989,13 +1992,13 @@ func (p *Pet) stepFlip(w WeatherKind, festive bool) Frame {
 			p.spawnSparkle(p.x+10, 11)
 			p.spawnHeart(p.x+3, 2)
 		}
-		drawSprite(&f, ix, 8, spriteHappyB, false, 1.0)
+		display.DrawSprite(&f, ix, 8, spriteHappyB, false, 1.0)
 	case p.modeTick <= 40:
 		// Proud victory pose!
 		if (p.modeTick/4)%2 == 0 {
-			drawSprite(&f, ix, 6, spriteHappyA, false, 1.0)
+			display.DrawSprite(&f, ix, 6, spriteHappyA, false, 1.0)
 		} else {
-			drawSprite(&f, ix, 7, spriteHappyB, false, 1.0)
+			display.DrawSprite(&f, ix, 7, spriteHappyB, false, 1.0)
 		}
 		p.drawHeadwear(&f, ix, 7, false, w, festive, false, false)
 	default:
@@ -2008,14 +2011,14 @@ func (p *Pet) stepFlip(w WeatherKind, festive bool) Frame {
 	return f
 }
 
-func (p *Pet) stepScare(w WeatherKind, festive bool) Frame {
-	var f Frame
+func (p *Pet) stepScare(w weather.Kind, festive bool) display.Frame {
+	var f display.Frame
 	p.drawWeatherBG(&f, w, festive)
 	drawGround(&f)
 
 	ix := int(math.Round(p.x))
 	ex := ix + 11
-	if ex > screenW-2 {
+	if ex > display.Width-2 {
 		ex = ix - 3
 	}
 	switch {
@@ -2025,18 +2028,18 @@ func (p *Pet) stepScare(w WeatherKind, festive bool) Frame {
 		if p.modeTick > 6 {
 			y = 3
 		}
-		drawSprite(&f, ix, y, spriteScared, false, 1.0)
-		drawSprite(&f, ex, 0, spriteExclaim, false, 1.0)
+		display.DrawSprite(&f, ix, y, spriteScared, false, 1.0)
+		display.DrawSprite(&f, ex, 0, spriteExclaim, false, 1.0)
 	case p.modeTick <= 24:
 		// Shivers rapidly left-right on the ground!
 		dx := -1
 		if p.modeTick%2 == 0 {
 			dx = 1
 		}
-		drawSprite(&f, ix+dx, 6, spriteScared, false, 1.0)
+		display.DrawSprite(&f, ix+dx, 6, spriteScared, false, 1.0)
 	case p.modeTick <= 42:
 		// Grumpy pout after being startled!
-		drawSprite(&f, ix, 7, spriteHungry, false, 1.0)
+		display.DrawSprite(&f, ix, 7, spriteHungry, false, 1.0)
 		p.drawHeadwear(&f, ix, 7, false, w, festive, false, false)
 	default:
 		p.mode = ModeAlive
@@ -2048,8 +2051,8 @@ func (p *Pet) stepScare(w WeatherKind, festive bool) Frame {
 	return f
 }
 
-func (p *Pet) stepTickle(w WeatherKind, festive bool) Frame {
-	var f Frame
+func (p *Pet) stepTickle(w weather.Kind, festive bool) display.Frame {
+	var f display.Frame
 	p.drawWeatherBG(&f, w, festive)
 	drawGround(&f)
 
@@ -2065,9 +2068,9 @@ func (p *Pet) stepTickle(w WeatherKind, festive bool) Frame {
 		dx = 1
 	}
 	if (p.modeTick/2)%2 == 0 {
-		drawSprite(&f, ix+dx, 8, spriteTickleA, false, 1.0)
+		display.DrawSprite(&f, ix+dx, 8, spriteTickleA, false, 1.0)
 	} else {
-		drawSprite(&f, ix+dx, 8, spriteTickleB, false, 1.0)
+		display.DrawSprite(&f, ix+dx, 8, spriteTickleB, false, 1.0)
 	}
 	p.drawParticles(&f)
 
@@ -2078,8 +2081,8 @@ func (p *Pet) stepTickle(w WeatherKind, festive bool) Frame {
 	return f
 }
 
-func (p *Pet) stepGift(w WeatherKind, festive bool) Frame {
-	var f Frame
+func (p *Pet) stepGift(w weather.Kind, festive bool) display.Frame {
+	var f display.Frame
 	p.drawWeatherBG(&f, w, festive)
 	drawGround(&f)
 
@@ -2092,9 +2095,9 @@ func (p *Pet) stepGift(w WeatherKind, festive bool) Frame {
 			p.giftY = 9
 		}
 		ix := int(math.Round(p.x))
-		drawSprite(&f, ix, 7, spriteIdle, false, 1.0)
+		display.DrawSprite(&f, ix, 7, spriteIdle, false, 1.0)
 		p.drawHeadwear(&f, ix, 7, false, w, festive, false, false)
-		drawSprite(&f, gx, int(math.Round(p.giftY)), spriteGiftClosed, false, 1.0)
+		display.DrawSprite(&f, gx, int(math.Round(p.giftY)), spriteGiftClosed, false, 1.0)
 
 	case p.modeTick <= 30:
 		// Pet trots over and gift box shakes excitedly!
@@ -2119,13 +2122,13 @@ func (p *Pet) stepGift(w WeatherKind, festive bool) Frame {
 			}
 		}
 		ix := int(math.Round(p.x))
-		drawSprite(&f, ix, 7, spriteWalkA, p.facingLeft, 1.0)
+		display.DrawSprite(&f, ix, 7, spriteWalkA, p.facingLeft, 1.0)
 		p.drawHeadwear(&f, ix, 7, p.facingLeft, w, festive, false, false)
 		shake := 0
 		if p.modeTick > 18 && p.modeTick%2 == 0 {
 			shake = 1
 		}
-		drawSprite(&f, gx+shake, 9, spriteGiftClosed, false, 1.0)
+		display.DrawSprite(&f, gx+shake, 9, spriteGiftClosed, false, 1.0)
 
 	case p.modeTick <= 56:
 		// POP! Confetti explosion + floating surprise!
@@ -2135,11 +2138,11 @@ func (p *Pet) stepGift(w WeatherKind, festive bool) Frame {
 		}
 		ix := int(math.Round(p.x))
 		if (p.modeTick/3)%2 == 0 {
-			drawSprite(&f, ix, 5, spriteHappyA, false, 1.0)
+			display.DrawSprite(&f, ix, 5, spriteHappyA, false, 1.0)
 		} else {
-			drawSprite(&f, ix, 7, spriteHappyB, false, 1.0)
+			display.DrawSprite(&f, ix, 7, spriteHappyB, false, 1.0)
 		}
-		drawSprite(&f, gx, 9, spriteGiftOpen, false, 1.0)
+		display.DrawSprite(&f, gx, 9, spriteGiftOpen, false, 1.0)
 		// Rising prize above open box!
 		py := 4
 		if (p.modeTick/4)%2 == 1 {
@@ -2147,11 +2150,11 @@ func (p *Pet) stepGift(w WeatherKind, festive bool) Frame {
 		}
 		switch p.giftPrize {
 		case 0:
-			drawSprite(&f, gx+1, py, spriteHeart, false, 1.0)
+			display.DrawSprite(&f, gx+1, py, spriteHeart, false, 1.0)
 		case 1:
-			drawSprite(&f, gx+1, py, spriteStarBig, false, 1.0)
+			display.DrawSprite(&f, gx+1, py, spriteStarBig, false, 1.0)
 		default:
-			drawSprite(&f, gx+1, py, spriteCakeFull, false, 1.0)
+			display.DrawSprite(&f, gx+1, py, spriteCakeFull, false, 1.0)
 		}
 
 	default:
@@ -2164,14 +2167,14 @@ func (p *Pet) stepGift(w WeatherKind, festive bool) Frame {
 	return f
 }
 
-func (p *Pet) stepFireworks(festive bool) Frame {
-	var f Frame
+func (p *Pet) stepFireworks(festive bool) display.Frame {
+	var f display.Frame
 	drawGround(&f)
 
 	// Seated pet centered at bottom gazing up in awe at the fireworks!
-	drawSprite(&f, 7, 8, spriteLookUp, false, 1.0)
+	display.DrawSprite(&f, 7, 8, spriteLookUp, false, 1.0)
 	if festive {
-		drawSprite(&f, 9, 5, spriteSantaHat, false, 1.0)
+		display.DrawSprite(&f, 9, 5, spriteSantaHat, false, 1.0)
 	}
 
 	// Launch 4 staggered firework rockets across the night sky!
@@ -2188,9 +2191,9 @@ func (p *Pet) stepFireworks(festive bool) Frame {
 	if p.fwRocketOn {
 		p.fwRocketY -= 1.35
 		rx, ry := int(math.Round(p.fwRocketX)), int(math.Round(p.fwRocketY))
-		setPixel(&f, rx, ry, 255)
-		setPixel(&f, rx, ry+1, 130)
-		setPixel(&f, rx, ry+2, 55)
+		display.SetPixel(&f, rx, ry, 255)
+		display.SetPixel(&f, rx, ry+1, 130)
+		display.SetPixel(&f, rx, ry+2, 55)
 		if p.fwRocketY <= p.fwTargetY {
 			p.fwRocketOn = false
 			p.spawnFireworkBurst(p.fwRocketX, p.fwTargetY)
@@ -2205,8 +2208,8 @@ func (p *Pet) stepFireworks(festive bool) Frame {
 	return f
 }
 
-func (p *Pet) stepFriend(w WeatherKind, festive bool) Frame {
-	var f Frame
+func (p *Pet) stepFriend(w weather.Kind, festive bool) display.Frame {
+	var f display.Frame
 	p.drawWeatherBG(&f, w, festive)
 	drawGround(&f)
 
@@ -2225,12 +2228,12 @@ func (p *Pet) stepFriend(w WeatherKind, festive bool) Frame {
 		}
 		ix := int(math.Round(p.x))
 		fx := int(math.Round(p.friendX))
-		drawSprite(&f, ix, 7, spriteIdle, false, 1.0)
+		display.DrawSprite(&f, ix, 7, spriteIdle, false, 1.0)
 		p.drawHeadwear(&f, ix, 7, false, w, festive, false, false)
 		if (p.tick/2)%2 == 0 {
-			drawSprite(&f, fx, 9, spriteFriendA, false, 1.0)
+			display.DrawSprite(&f, fx, 9, spriteFriendA, false, 1.0)
 		} else {
-			drawSprite(&f, fx, 8, spriteFriendB, false, 1.0)
+			display.DrawSprite(&f, fx, 8, spriteFriendB, false, 1.0)
 		}
 
 	case p.modeTick <= 56:
@@ -2247,11 +2250,11 @@ func (p *Pet) stepFriend(w WeatherKind, festive bool) Frame {
 		ix := int(math.Round(p.x))
 		fx := int(math.Round(p.friendX))
 		if bounce < 0 {
-			drawSprite(&f, ix, 7+bounce, spriteHappyA, false, 1.0)
-			drawSprite(&f, fx, 9+bounce, spriteFriendB, false, 1.0)
+			display.DrawSprite(&f, ix, 7+bounce, spriteHappyA, false, 1.0)
+			display.DrawSprite(&f, fx, 9+bounce, spriteFriendB, false, 1.0)
 		} else {
-			drawSprite(&f, ix, 7, spriteHappyB, false, 1.0)
-			drawSprite(&f, fx, 9, spriteFriendA, false, 1.0)
+			display.DrawSprite(&f, ix, 7, spriteHappyB, false, 1.0)
+			display.DrawSprite(&f, fx, 9, spriteFriendA, false, 1.0)
 		}
 		p.drawHeadwear(&f, ix, 7+bounce, false, w, festive, false, false)
 
@@ -2261,14 +2264,14 @@ func (p *Pet) stepFriend(w WeatherKind, festive bool) Frame {
 		ix := int(math.Round(p.x))
 		fx := int(math.Round(p.friendX))
 		if (p.modeTick/3)%2 == 0 {
-			drawSprite(&f, ix, 7, spriteWaveA, false, 1.0)
+			display.DrawSprite(&f, ix, 7, spriteWaveA, false, 1.0)
 		} else {
-			drawSprite(&f, ix, 7, spriteWaveB, false, 1.0)
+			display.DrawSprite(&f, ix, 7, spriteWaveB, false, 1.0)
 		}
 		if (p.tick/2)%2 == 0 {
-			drawSprite(&f, fx, 9, spriteFriendA, false, 1.0)
+			display.DrawSprite(&f, fx, 9, spriteFriendA, false, 1.0)
 		} else {
-			drawSprite(&f, fx, 8, spriteFriendB, false, 1.0)
+			display.DrawSprite(&f, fx, 8, spriteFriendB, false, 1.0)
 		}
 
 	default:
@@ -2281,7 +2284,7 @@ func (p *Pet) stepFriend(w WeatherKind, festive bool) Frame {
 	return f
 }
 
-func drawStatusBar(f *Frame, y, pct int) {
+func drawStatusBar(f *display.Frame, y, pct int) {
 	// Crisp 17px progress bar from x=7..23 (top/bottom dim frame, bright fill).
 	fill := int(math.Round(float64(pct) / 100.0 * 15.0))
 	if fill < 0 {
@@ -2291,31 +2294,31 @@ func drawStatusBar(f *Frame, y, pct int) {
 		fill = 15
 	}
 	for x := 7; x <= 23; x++ {
-		setPixel(f, x, y, 45)
-		setPixel(f, x, y+3, 45)
+		display.SetPixel(f, x, y, 45)
+		display.SetPixel(f, x, y+3, 45)
 	}
-	setPixel(f, 7, y+1, 45)
-	setPixel(f, 7, y+2, 45)
-	setPixel(f, 23, y+1, 45)
-	setPixel(f, 23, y+2, 45)
+	display.SetPixel(f, 7, y+1, 45)
+	display.SetPixel(f, 7, y+2, 45)
+	display.SetPixel(f, 23, y+1, 45)
+	display.SetPixel(f, 23, y+2, 45)
 	for i := 0; i < fill; i++ {
-		setPixel(f, 8+i, y+1, 255)
-		setPixel(f, 8+i, y+2, 255)
+		display.SetPixel(f, 8+i, y+1, 255)
+		display.SetPixel(f, 8+i, y+2, 255)
 	}
 }
 
-func (p *Pet) stepStatus(now time.Time) Frame {
+func (p *Pet) stepStatus(now time.Time) display.Frame {
 	p.decayStats(now)
-	var f Frame
+	var f display.Frame
 	h, cl, m := p.Stats()
 
-	drawSprite(&f, 1, 0, spriteIconFood, false, 1.0)
+	display.DrawSprite(&f, 1, 0, spriteIconFood, false, 1.0)
 	drawStatusBar(&f, 0, h)
 
-	drawSprite(&f, 1, 5, spriteIconDrop, false, 1.0)
+	display.DrawSprite(&f, 1, 5, spriteIconDrop, false, 1.0)
 	drawStatusBar(&f, 5, cl)
 
-	drawSprite(&f, 1, 10, spriteIconHeart, false, 1.0)
+	display.DrawSprite(&f, 1, 10, spriteIconHeart, false, 1.0)
 	drawStatusBar(&f, 10, m)
 
 	// Bottom row shows evolution stage stars (1..4 stars = Baby / Child / Adult / Royal)!
@@ -2327,10 +2330,10 @@ func (p *Pet) stepStatus(now time.Time) Frame {
 			if (p.modeTick/4+i)%2 == 0 {
 				lum = 175
 			}
-			setPixel(&f, sx, 15, lum)
-			setPixel(&f, sx+1, 15, lum)
+			display.SetPixel(&f, sx, 15, lum)
+			display.SetPixel(&f, sx+1, 15, lum)
 		} else {
-			setPixel(&f, sx, 15, 35)
+			display.SetPixel(&f, sx, 15, 35)
 		}
 	}
 
@@ -2341,8 +2344,8 @@ func (p *Pet) stepStatus(now time.Time) Frame {
 	return f
 }
 
-func (p *Pet) stepEvolve(festive bool) Frame {
-	var f Frame
+func (p *Pet) stepEvolve(festive bool) display.Frame {
+	var f display.Frame
 	drawGround(&f)
 	ix := int(math.Round(p.x))
 	if p.modeTick%4 == 1 {
@@ -2357,13 +2360,13 @@ func (p *Pet) stepEvolve(festive bool) Frame {
 		scale = 0.55
 	}
 	if (p.modeTick/3)%2 == 0 {
-		drawSprite(&f, ix, 6, spriteHappyA, false, scale)
+		display.DrawSprite(&f, ix, 6, spriteHappyA, false, scale)
 	} else {
-		drawSprite(&f, ix, 7, spriteHappyB, false, scale)
+		display.DrawSprite(&f, ix, 7, spriteHappyB, false, scale)
 	}
 	if p.modeTick >= 18 {
 		if p.stage == StageRoyal && !festive {
-			drawSprite(&f, ix+3, 4, spriteCrown, false, 1.0)
+			display.DrawSprite(&f, ix+3, 4, spriteCrown, false, 1.0)
 		}
 	}
 	p.drawParticles(&f)
@@ -2375,8 +2378,8 @@ func (p *Pet) stepEvolve(festive bool) Frame {
 	return f
 }
 
-func (p *Pet) stepHappy(w WeatherKind, festive bool) Frame {
-	var f Frame
+func (p *Pet) stepHappy(w weather.Kind, festive bool) display.Frame {
+	var f display.Frame
 	p.drawWeatherBG(&f, w, festive)
 	drawGround(&f)
 
@@ -2392,15 +2395,15 @@ func (p *Pet) stepHappy(w WeatherKind, festive bool) Frame {
 		if (p.modeTick/3)%2 == 0 {
 			iy = 7
 		}
-		drawSprite(&f, ix+1, iy, spriteBabyHappy, false, 1.0)
+		display.DrawSprite(&f, ix+1, iy, spriteBabyHappy, false, 1.0)
 		p.drawHeadwear(&f, ix+1, iy, false, w, festive, false, false)
 	} else {
 		hatY := 7
 		if (p.modeTick/3)%2 == 0 {
 			hatY = 5
-			drawSprite(&f, ix, 5, spriteHappyA, false, 1.0)
+			display.DrawSprite(&f, ix, 5, spriteHappyA, false, 1.0)
 		} else {
-			drawSprite(&f, ix, 7, spriteHappyB, false, 1.0)
+			display.DrawSprite(&f, ix, 7, spriteHappyB, false, 1.0)
 		}
 		p.drawHeadwear(&f, ix, hatY, false, w, festive, false, false)
 	}
@@ -2414,16 +2417,16 @@ func (p *Pet) stepHappy(w WeatherKind, festive bool) Frame {
 	return f
 }
 
-func (p *Pet) stepSleep(w WeatherKind, festive bool) Frame {
-	var f Frame
+func (p *Pet) stepSleep(w weather.Kind, festive bool) display.Frame {
+	var f display.Frame
 	p.drawWeatherBG(&f, w, festive)
 	drawGround(&f)
 
 	ix := int(math.Round(p.x))
 	if (p.modeTick/12)%2 == 0 {
-		drawSprite(&f, ix, 9, spriteSleepA, false, 0.92)
+		display.DrawSprite(&f, ix, 9, spriteSleepA, false, 0.92)
 	} else {
-		drawSprite(&f, ix, 9, spriteSleepB, false, 1.0)
+		display.DrawSprite(&f, ix, 9, spriteSleepB, false, 1.0)
 	}
 	p.drawHeadwear(&f, ix, 9, false, w, festive, false, false)
 
@@ -2449,8 +2452,8 @@ func (p *Pet) stepSleep(w WeatherKind, festive bool) Frame {
 	return f
 }
 
-func (p *Pet) stepBye(w WeatherKind, festive bool) Frame {
-	var f Frame
+func (p *Pet) stepBye(w weather.Kind, festive bool) display.Frame {
+	var f display.Frame
 	p.drawWeatherBG(&f, w, festive)
 	drawGround(&f)
 
@@ -2459,9 +2462,9 @@ func (p *Pet) stepBye(w WeatherKind, festive bool) Frame {
 		p.spawnMiniHeart(p.x+4, 2)
 	}
 	if (p.modeTick/3)%2 == 0 {
-		drawSprite(&f, ix, 7, spriteWaveA, false, 1.0)
+		display.DrawSprite(&f, ix, 7, spriteWaveA, false, 1.0)
 	} else {
-		drawSprite(&f, ix, 7, spriteWaveB, false, 1.0)
+		display.DrawSprite(&f, ix, 7, spriteWaveB, false, 1.0)
 	}
 	p.drawHeadwear(&f, ix+1, 7, false, w, festive, false, false)
 	p.drawParticles(&f)

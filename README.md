@@ -76,6 +76,21 @@ Say `"Алиса"` followed by a Russian command phrase:
 - Kernel `ftrace` at `/sys/kernel/debug/tracing` and `ptrace` permissions.
 - Go 1.24 or newer on the build machine.
 
+## Project Layout
+
+```text
+cmd/station-tamagotchi/   CLI entry point, flag parsing, and lifecycle wiring
+internal/app/             Main controller and localhost HTTP control handler
+internal/display/         25x16 Frame renderer and Linux fbdev (/dev/graphics/fb4) driver
+internal/fbgate/          ARM64 PTRACE_SEIZE + PTRACE_SYSCALL pre-syscall fb4 gate
+internal/input/           Linux evdev KEY_VOICECOMMAND dialog cancel helper
+internal/music/           Music state tracker and station-airplay log watcher
+internal/pet/             Pet simulation engine, sprites, evolution, and JSON persistence
+internal/voice/           Russian command parser and quark-native logcat watcher
+internal/weather/         geosync.state coordinate parser and Open-Meteo HTTPS client
+scripts/                  Supervisor and boot launcher scripts for the speaker
+```
+
 ## Build and Install
 
 1. Run the unit tests with the race detector:
@@ -87,8 +102,10 @@ go test -race ./...
 2. Cross-compile the static ARM64 binary:
 
 ```bash
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o station-tamagotchi .
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o station-tamagotchi ./cmd/station-tamagotchi
 ```
+
+Or use `make build-arm64`.
 
 3. Copy `station-tamagotchi`, `scripts/start.sh`, and `scripts/supervisor.sh` to `/data/local/tmp/ya-tamagotchi/` on the speaker.
 

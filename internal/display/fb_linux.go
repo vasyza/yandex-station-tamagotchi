@@ -1,6 +1,6 @@
 //go:build linux
 
-package main
+package display
 
 import (
 	"fmt"
@@ -13,7 +13,6 @@ import (
 const (
 	fbioGetVScreenInfo = 0x4600
 	fbioGetFScreenInfo = 0x4602
-	fbioPanDisplay     = 0x4606
 )
 
 type fbBitfield struct {
@@ -85,7 +84,7 @@ type fbScreen struct {
 	mapped      []byte
 }
 
-func openScreen(device string) (Screen, error) {
+func Open(device string) (Screen, error) {
 	f, err := os.OpenFile(device, os.O_RDWR, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", device, err)
@@ -109,13 +108,13 @@ func openScreen(device string) (Screen, error) {
 		lineLen = int(vinfo.Xres) * bpp
 	}
 	mapLen := int(finfo.SmemLen)
-	minLen := lineLen * screenH
+	minLen := lineLen * Height
 	if mapLen < minLen {
 		mapLen = minLen
 	}
-	if int(vinfo.Xres) < screenW || int(vinfo.Yres) < screenH {
+	if int(vinfo.Xres) < Width || int(vinfo.Yres) < Height {
 		f.Close()
-		return nil, fmt.Errorf("unexpected fb geometry %dx%d (need >= %dx%d)", vinfo.Xres, vinfo.Yres, screenW, screenH)
+		return nil, fmt.Errorf("unexpected fb geometry %dx%d (need >= %dx%d)", vinfo.Xres, vinfo.Yres, Width, Height)
 	}
 	mapped, err := syscall.Mmap(int(f.Fd()), 0, mapLen, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
 	if err != nil {
@@ -131,22 +130,22 @@ func openScreen(device string) (Screen, error) {
 	}, nil
 }
 
-func (s *fbScreen) setBeforeWrite(fn func()) {
+func (s *fbScreen) SetBeforeWrite(fn func()) {
 	s.mu.Lock()
 	s.beforeWrite = fn
 	s.mu.Unlock()
 }
 
-func (s *fbScreen) lock()   { s.mu.Lock() }
-func (s *fbScreen) unlock() { s.mu.Unlock() }
+func (s *fbScreen) Lock()   { s.mu.Lock() }
+func (s *fbScreen) Unlock() { s.mu.Unlock() }
 
-func (s *fbScreen) writeBufferLocked(frame Frame) {
+func (s *fbScreen) WriteBufferLocked(frame Frame) {
 	if s.mapped == nil {
 		return
 	}
-	for y := 0; y < screenH; y++ {
+	for y := 0; y < Height; y++ {
 		rowOff := y * s.lineLength
-		for x := 0; x < screenW; x++ {
+		for x := 0; x < Width; x++ {
 			v := frame[y][x]
 			off := rowOff + x*s.bpp
 			for c := 0; c < s.bpp && c < 3; c++ {
@@ -156,14 +155,14 @@ func (s *fbScreen) writeBufferLocked(frame Frame) {
 	}
 }
 
-func (s *fbScreen) readFrameLocked() Frame {
+func (s *fbScreen) ReadFrameLocked() Frame {
 	var frame Frame
 	if s.mapped == nil {
 		return frame
 	}
-	for y := 0; y < screenH; y++ {
+	for y := 0; y < Height; y++ {
 		rowOff := y * s.lineLength
-		for x := 0; x < screenW; x++ {
+		for x := 0; x < Width; x++ {
 			off := rowOff + x*s.bpp
 			frame[y][x] = s.mapped[off]
 		}
@@ -184,8 +183,8 @@ func (s *fbScreen) WriteFrame(frame Frame) error {
 	if s.mapped == nil || s.file == nil {
 		return fmt.Errorf("fb4 closed")
 	}
-	s.writeBufferLocked(frame)
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, s.file.Fd(), fbioPanDisplay, uintptr(unsafe.Pointer(&s.vinfo))); errno != 0 {
+	s.WriteBufferLocked(frame)
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, s.file.Fd(), FBIOPanDisplay, uintptr(unsafe.Pointer(&s.vinfo))); errno != 0 {
 		return fmt.Errorf("FBIOPAN_DISPLAY: %w", errno)
 	}
 	return nil
@@ -197,7 +196,7 @@ func (s *fbScreen) ReadFrame() (Frame, error) {
 	if s.mapped == nil {
 		return Frame{}, fmt.Errorf("fb4 closed")
 	}
-	return s.readFrameLocked(), nil
+	return s.ReadFrameLocked(), nil
 }
 
 func (s *fbScreen) Matches(frame Frame) bool {
@@ -206,9 +205,9 @@ func (s *fbScreen) Matches(frame Frame) bool {
 	if s.mapped == nil {
 		return false
 	}
-	for y := 0; y < screenH; y++ {
+	for y := 0; y < Height; y++ {
 		rowOff := y * s.lineLength
-		for x := 0; x < screenW; x++ {
+		for x := 0; x < Width; x++ {
 			if s.mapped[rowOff+x*s.bpp] != frame[y][x] {
 				return false
 			}

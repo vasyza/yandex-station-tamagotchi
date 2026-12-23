@@ -1,4 +1,4 @@
-package main
+package pet
 
 import (
 	"encoding/json"
@@ -7,18 +7,21 @@ import (
 	"time"
 )
 
-const defaultPetStatePath = "/data/local/tmp/ya-tamagotchi/run/pet_state.json"
+const (
+	FrameInterval    = 83 * time.Millisecond // ~12 FPS animation step
+	DefaultStatePath = "/data/local/tmp/ya-tamagotchi/run/pet_state.json"
+)
 
-type PetStage int
+type Stage int
 
 const (
-	StageBaby PetStage = iota
+	StageBaby Stage = iota
 	StageChild
 	StageAdult
 	StageRoyal
 )
 
-func (s PetStage) String() string {
+func (s Stage) String() string {
 	switch s {
 	case StageBaby:
 		return "baby"
@@ -33,7 +36,7 @@ func (s PetStage) String() string {
 	}
 }
 
-func stageForXP(xp int) PetStage {
+func stageForXP(xp int) Stage {
 	switch {
 	case xp < 4:
 		return StageBaby
@@ -46,13 +49,13 @@ func stageForXP(xp int) PetStage {
 	}
 }
 
-type PetSaveState struct {
+type SaveState struct {
 	BornAt          time.Time   `json:"born_at"`
 	LastUpdatedAt   time.Time   `json:"last_updated_at"`
 	CareXP          int         `json:"care_xp"`
-	Hunger          float64     `json:"hunger"`      // 0..100 (100 = full)
-	Cleanliness     float64     `json:"cleanliness"` // 0..100 (100 = sparkling clean)
-	Mood            float64     `json:"mood"`        // 0..100 (100 = ecstatic)
+	Hunger          float64     `json:"hunger"`
+	Cleanliness     float64     `json:"cleanliness"`
+	Mood            float64     `json:"mood"`
 	FeedCount       int         `json:"feed_count"`
 	BathCount       int         `json:"bath_count"`
 	PlayCount       int         `json:"play_count"`
@@ -61,8 +64,8 @@ type PetSaveState struct {
 	LastNewYearYear int         `json:"last_new_year_year"`
 }
 
-func defaultPetSaveState(now time.Time) PetSaveState {
-	return PetSaveState{
+func defaultSaveState(now time.Time) SaveState {
+	return SaveState{
 		BornAt:        now,
 		LastUpdatedAt: now,
 		CareXP:        0,
@@ -73,17 +76,17 @@ func defaultPetSaveState(now time.Time) PetSaveState {
 	}
 }
 
-func loadPetState(path string, now time.Time) (PetSaveState, bool) {
+func LoadState(path string, now time.Time) (SaveState, bool) {
 	if path == "" {
-		return defaultPetSaveState(now), false
+		return defaultSaveState(now), false
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return defaultPetSaveState(now), false
+		return defaultSaveState(now), false
 	}
-	var st PetSaveState
+	var st SaveState
 	if err := json.Unmarshal(b, &st); err != nil {
-		return defaultPetSaveState(now), false
+		return defaultSaveState(now), false
 	}
 	if st.BornAt.IsZero() {
 		st.BornAt = now
@@ -97,7 +100,7 @@ func loadPetState(path string, now time.Time) (PetSaveState, bool) {
 	return st, true
 }
 
-func savePetState(path string, st PetSaveState) error {
+func SaveStateFile(path string, st SaveState) error {
 	if path == "" {
 		return nil
 	}

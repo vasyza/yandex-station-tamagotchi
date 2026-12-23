@@ -1,4 +1,4 @@
-package main
+package pet
 
 // Additional sprites for evolution stages, live weather, tricks, gifts,
 // fireworks, buddy visits, full-screen glass knock, and status bars.

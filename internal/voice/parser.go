@@ -1,39 +1,29 @@
-package main
+package voice
 
 import (
-	"bufio"
-	"context"
-	"log"
-	"os"
-	"os/exec"
 	"strings"
-	"syscall"
-	"time"
+
+	"github.com/vasyza/yandex-station-tamagotchi/internal/pet"
 )
+
+type EventKind int
 
 const (
-	defaultLogcatBin = "/system/bin/logcat"
-	defaultMediaBin  = "/system/bin/media"
+	EventNone EventKind = iota
+	EventAliceListening
+	EventAliceBusy
+	EventAliceIdle
+	EventLedDirective
+	EventPetCommand
+	EventNativeAudioDirective
+	EventNativeAudioPlaying
+	EventNativeAudioStopped
 )
 
-type VoiceEventKind int
-
-const (
-	VoiceNone VoiceEventKind = iota
-	VoiceAliceListening
-	VoiceAliceBusy
-	VoiceAliceIdle
-	VoiceLedDirective
-	VoicePetCommand
-	VoiceNativeAudioDirective
-	VoiceNativeAudioPlaying
-	VoiceNativeAudioStopped
-)
-
-type VoiceEvent struct {
-	Kind   VoiceEventKind
-	Action PetAction
-	Food   FoodKind
+type Event struct {
+	Kind   EventKind
+	Action pet.Action
+	Food   pet.FoodKind
 }
 
 func parseRoutedDirective(line string) (string, bool) {
@@ -56,47 +46,46 @@ func parseRoutedDirective(line string) (string, bool) {
 	return name, true
 }
 
-func parseLogcatLine(line string, petActive bool) VoiceEvent {
+func ParseLogcatLine(line string, petActive bool) Event {
 	if name, ok := parseRoutedDirective(line); ok {
 		switch name {
 		case "audio_play", "music_play", "radio_play":
-			return VoiceEvent{Kind: VoiceNativeAudioDirective}
+			return Event{Kind: EventNativeAudioDirective}
 		case "draw_led_screen", "draw_animation_directive":
-			return VoiceEvent{Kind: VoiceLedDirective}
+			return Event{Kind: EventLedDirective}
 		}
 	}
-	// Detect GStreamer [audio ...] music playback start & stop (never TTS [voice ...]).
 	if strings.Contains(line, "[audio ") {
 		if strings.Contains(line, "to GST_STATE_PLAYING") ||
 			(strings.Contains(line, "switchUserState ") && strings.HasSuffix(strings.TrimSpace(line), "to PLAYING")) {
-			return VoiceEvent{Kind: VoiceNativeAudioPlaying}
+			return Event{Kind: EventNativeAudioPlaying}
 		}
 		if strings.Contains(line, "to GST_STATE_PAUSED") ||
 			strings.Contains(line, "to GST_STATE_READY") ||
 			strings.Contains(line, "to GST_STATE_NULL") ||
 			strings.Contains(line, "switchUserState from PLAYING to ") {
-			return VoiceEvent{Kind: VoiceNativeAudioStopped}
+			return Event{Kind: EventNativeAudioStopped}
 		}
 	}
 	if strings.Contains(line, "onAliceStateChanged: LISTENING") {
-		return VoiceEvent{Kind: VoiceAliceListening}
+		return Event{Kind: EventAliceListening}
 	}
 	if strings.Contains(line, "onAliceStateChanged: SPEAKING") {
-		return VoiceEvent{Kind: VoiceAliceBusy}
+		return Event{Kind: EventAliceBusy}
 	}
 	if strings.Contains(line, "onAliceStateChanged: IDLE") {
-		return VoiceEvent{Kind: VoiceAliceIdle}
+		return Event{Kind: EventAliceIdle}
 	}
 	if idx := strings.Index(line, "onAliceStateChanged: BUSY, recognizedPhrase='"); idx >= 0 {
 		rest := line[idx+len("onAliceStateChanged: BUSY, recognizedPhrase='"):]
 		if end := strings.IndexByte(rest, '\''); end > 0 {
-			if act, food := parsePetPhraseWithFood(rest[:end], petActive); act != ActionNone {
-				return VoiceEvent{Kind: VoicePetCommand, Action: act, Food: food}
+			if act, food := ParsePetPhrase(rest[:end], petActive); act != pet.ActionNone {
+				return Event{Kind: EventPetCommand, Action: act, Food: food}
 			}
 		}
-		return VoiceEvent{Kind: VoiceAliceBusy}
+		return Event{Kind: EventAliceBusy}
 	}
-	return VoiceEvent{Kind: VoiceNone}
+	return Event{Kind: EventNone}
 }
 
 func normalizePhrase(s string) string {
@@ -126,211 +115,132 @@ func containsAny(s string, subs ...string) bool {
 	return false
 }
 
-func parseRequestedFood(text string) FoodKind {
+func parseRequestedFood(text string) pet.FoodKind {
 	switch {
 	case containsAny(text, "рыб"):
-		return FoodFish
+		return pet.FoodFish
 	case containsAny(text, "торт", "пирож", "кекс"):
-		return FoodCake
+		return pet.FoodCake
 	case containsAny(text, "конфет", "слад", "леденц"):
-		return FoodCandy
+		return pet.FoodCandy
 	case containsAny(text, "яблок"):
-		return FoodApple
+		return pet.FoodApple
 	default:
-		return FoodRandom
+		return pet.FoodRandom
 	}
 }
 
-// parsePetPhrase extracts a Tamagotchi command from a recognized Russian phrase.
-// Never logs user utterances.
-func parsePetPhrase(raw string, petActive bool) PetAction {
-	act, _ := parsePetPhraseWithFood(raw, petActive)
-	return act
-}
-
-func parsePetPhraseWithFood(raw string, petActive bool) (PetAction, FoodKind) {
+// ParsePetPhrase extracts a Tamagotchi command and optional food choice from a
+// recognized Russian phrase without logging user utterances.
+func ParsePetPhrase(raw string, petActive bool) (pet.Action, pet.FoodKind) {
 	text := normalizePhrase(raw)
 	if text == "" {
-		return ActionNone, FoodRandom
+		return pet.ActionNone, pet.FoodRandom
 	}
 	hasPet := mentionsPet(text)
 
-	// Explicit clock restore hides Tamagotchi when active.
 	if petActive && containsAny(text, "час") && containsAny(text, "покаж", "верн", "включ") && !containsAny(text, "котор", "скольк") {
-		return ActionHide, FoodRandom
+		return pet.ActionHide, pet.FoodRandom
 	}
 
 	if hasPet {
-		// Seasonal snow / Santa hat toggle ("включи/выключи снег/шапку/новый год тамагочи").
 		if containsAny(text, "снег", "шапк", "колпак", "новогод", "новый год", "зим") {
 			if containsAny(text, "выключ", "убер", "убра", "сним", "снят", "отключ") {
-				return ActionFestiveOff, FoodRandom
+				return pet.ActionFestiveOff, pet.FoodRandom
 			}
-			return ActionFestiveOn, FoodRandom
+			return pet.ActionFestiveOn, pet.FoodRandom
 		}
 		if containsAny(text, "убер", "убра", "выключ", "скро", "закро", "спряч", "проща", "уйди", "уход", "отключ", "хватит", "стоп") {
-			return ActionHide, FoodRandom
+			return pet.ActionHide, pet.FoodRandom
 		}
 		if containsAny(text, "как дела", "статус", "состоян", "уровень", "здоров", "настроен", "чувству") {
-			return ActionStatus, FoodRandom
+			return pet.ActionStatus, pet.FoodRandom
 		}
 		if containsAny(text, "салют", "фейерверк") {
-			return ActionFireworks, FoodRandom
+			return pet.ActionFireworks, pet.FoodRandom
 		}
 		if containsAny(text, "подар", "сюрприз", "коробк") {
-			return ActionGift, FoodRandom
+			return pet.ActionGift, pet.FoodRandom
 		}
 		if containsAny(text, "друг", "дружк", "гост", "подруг") {
-			return ActionFriend, FoodRandom
+			return pet.ActionFriend, pet.FoodRandom
 		}
 		if containsAny(text, "кофе", "попит", "напиток", "энергетик", "чай", "чаю") {
-			return ActionCoffee, FoodRandom
+			return pet.ActionCoffee, pet.FoodRandom
 		}
 		if containsAny(text, "сальто", "кувырок", "трюк", "переворот") {
-			return ActionFlip, FoodRandom
+			return pet.ActionFlip, pet.FoodRandom
 		}
 		if containsAny(text, "щекот", "щекоч", "пощекот", "пощекоч") {
-			return ActionTickle, FoodRandom
+			return pet.ActionTickle, pet.FoodRandom
 		}
 		if containsAny(text, "напуга", "испуга", "пуга", " бу") || strings.HasPrefix(text, "бу ") {
-			return ActionScare, FoodRandom
+			return pet.ActionScare, pet.FoodRandom
 		}
 		if containsAny(text, "постуч", "стук", "стекл") {
-			return ActionKnock, FoodRandom
+			return pet.ActionKnock, pet.FoodRandom
 		}
 		if containsAny(text, "купа", "искупа", "помо", "мыт", "душ", "ванн", "почист") {
-			return ActionBath, FoodRandom
+			return pet.ActionBath, pet.FoodRandom
 		}
 		if containsAny(text, "игра", "мяч", "покида") {
-			return ActionPlay, FoodRandom
+			return pet.ActionPlay, pet.FoodRandom
 		}
 		if containsAny(text, "танц", "потанц") {
-			return ActionDance, FoodRandom
+			return pet.ActionDance, pet.FoodRandom
 		}
 		if containsAny(text, "корм", "поест", "еда", "еду", "еды", "яблок", "рыб", "торт", "пирож", "кекс", "конфет", "вкусняш", "кушат", "перекус", "угост") {
-			return ActionFeed, parseRequestedFood(text)
+			return pet.ActionFeed, parseRequestedFood(text)
 		}
 		if containsAny(text, "глад", "почеш", "почеса", "любл", "молодец", "похвал", "прыг") {
-			return ActionPet, FoodRandom
+			return pet.ActionPet, pet.FoodRandom
 		}
 		if containsAny(text, "спат", "улож", "баю", "спи", "отдохн", "сон", "дрем", "спокойн") {
-			return ActionSleep, FoodRandom
+			return pet.ActionSleep, pet.FoodRandom
 		}
-		// Any other "тамагочи" phrase ("покажи тамагочи", "включи тамагочи", "разбуди тамагочи", "тамагочи").
-		return ActionShow, FoodRandom
+		return pet.ActionShow, pet.FoodRandom
 	}
 
-	// Short follow-up commands while Tamagotchi is already on screen (only specific pet verbs).
 	if petActive {
 		if containsAny(text, "как у него дела", "как у нее дела") {
-			return ActionStatus, FoodRandom
+			return pet.ActionStatus, pet.FoodRandom
 		}
 		if containsAny(text, "запусти салют", "покажи салют", "фейерверк") {
-			return ActionFireworks, FoodRandom
+			return pet.ActionFireworks, pet.FoodRandom
 		}
 		if containsAny(text, "подари ему", "подари ей", "дай ему подарок", "дай ей подарок") {
-			return ActionGift, FoodRandom
+			return pet.ActionGift, pet.FoodRandom
 		}
 		if containsAny(text, "позови друга", "позови дружка") {
-			return ActionFriend, FoodRandom
+			return pet.ActionFriend, pet.FoodRandom
 		}
 		if containsAny(text, "дай ему кофе", "дай ей кофе", "напои его", "напои ее") {
-			return ActionCoffee, FoodRandom
+			return pet.ActionCoffee, pet.FoodRandom
 		}
 		if containsAny(text, "сделай сальто", "сделай трюк", "сделай кувырок") {
-			return ActionFlip, FoodRandom
+			return pet.ActionFlip, pet.FoodRandom
 		}
 		if containsAny(text, "пощекочи его", "пощекочи ее") {
-			return ActionTickle, FoodRandom
+			return pet.ActionTickle, pet.FoodRandom
 		}
 		if containsAny(text, "напугай его", "напугай ее") {
-			return ActionScare, FoodRandom
+			return pet.ActionScare, pet.FoodRandom
 		}
 		if containsAny(text, "искупай его", "искупай ее", "помой его", "помой ее") {
-			return ActionBath, FoodRandom
+			return pet.ActionBath, pet.FoodRandom
 		}
 		if containsAny(text, "поиграй с ним", "поиграй с ней", "кинь мяч", "дай мяч") {
-			return ActionPlay, FoodRandom
+			return pet.ActionPlay, pet.FoodRandom
 		}
 		if containsAny(text, "покорми его", "покорми ее", "дай ему поесть", "дай ей поесть") {
-			return ActionFeed, parseRequestedFood(text)
+			return pet.ActionFeed, parseRequestedFood(text)
 		}
 		if containsAny(text, "погладь его", "погладь ее") {
-			return ActionPet, FoodRandom
+			return pet.ActionPet, pet.FoodRandom
 		}
 		if containsAny(text, "уложи его", "уложи ее", "пусть поспит") {
-			return ActionSleep, FoodRandom
+			return pet.ActionSleep, pet.FoodRandom
 		}
 	}
-	return ActionNone, FoodRandom
-}
-
-func pauseNativeMedia(ctx context.Context, mediaBin string) error {
-	if mediaBin == "" {
-		mediaBin = defaultMediaBin
-	}
-	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	return exec.CommandContext(callCtx, mediaBin, "dispatch", "pause").Run()
-}
-
-func runLogcatWatcher(ctx context.Context, bin string, logger *log.Logger, isActive func() bool, out chan<- VoiceEvent) {
-	if bin == "" {
-		bin = defaultLogcatBin
-	}
-	if _, err := os.Stat(bin); err != nil {
-		logger.Printf("tamagotchi_logcat_disabled reason=missing_binary")
-		return
-	}
-	for ctx.Err() == nil {
-		err := streamLogcat(ctx, bin, logger, isActive, out)
-		if ctx.Err() != nil {
-			return
-		}
-		logger.Printf("tamagotchi_logcat_restart err=%v", err)
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(2 * time.Second):
-		}
-	}
-}
-
-func streamLogcat(ctx context.Context, bin string, logger *log.Logger, isActive func() bool, out chan<- VoiceEvent) error {
-	cmd := exec.CommandContext(ctx, bin, "-T", "1", "-v", "raw", "-s", "quark-native:I")
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	cmd.WaitDelay = time.Second
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	logger.Print("tamagotchi_logcat_connected")
-	startedAt := time.Now()
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 0, 16*1024), 256*1024)
-	for scanner.Scan() {
-		if time.Since(startedAt) < 300*time.Millisecond {
-			continue
-		}
-		if ctx.Err() != nil {
-			continue
-		}
-		ev := parseLogcatLine(scanner.Text(), isActive())
-		if ev.Kind == VoiceNone {
-			continue
-		}
-		select {
-		case out <- ev:
-		default:
-		}
-	}
-	scanErr := scanner.Err()
-	waitErr := cmd.Wait()
-	if scanErr != nil {
-		return scanErr
-	}
-	return waitErr
+	return pet.ActionNone, pet.FoodRandom
 }

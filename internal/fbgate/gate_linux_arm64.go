@@ -1,6 +1,6 @@
 //go:build linux && arm64
 
-package main
+package fbgate
 
 import (
 	"bufio"
@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"github.com/vasyza/yandex-station-tamagotchi/internal/display"
 )
 
 const (
@@ -54,24 +56,18 @@ type ptraceIovec struct {
 	Len  uint64
 }
 
-type fbGate interface {
-	SetEnabled(bool)
-	Stats() (attached bool, blocked, allowed uint64)
-	Close()
-}
-
 type yandexFBTarget struct {
 	pid   int
 	tid   int
 	fb4FD int
 }
 
-type linuxFBGate struct {
+type linuxGate struct {
 	fbDevice   string
-	screen     *fbScreen
+	buf        display.LockedBuffer
 	logger     *log.Logger
-	onInspect  func(cur Frame, now time.Time) (block bool, restore Frame, hasRestore bool)
-	onExternal func(cur Frame, now time.Time)
+	onInspect  InspectFunc
+	onExternal ExternalFunc
 
 	wantEnabled  atomic.Bool
 	stopping     atomic.Bool
@@ -83,27 +79,19 @@ type linuxFBGate struct {
 	stopCh chan struct{}
 	doneCh chan struct{}
 
-	// Coordinates fb4 mmap writes so our animTicker never collides mid-frame
-	// with Yandex's fb4 writer thread while it is awake in userspace.
 	kernelMu sync.Mutex
 	inKernel bool
 	kernelCh chan struct{}
 }
 
-func startFBGate(
-	fbDevice string,
-	screen Screen,
-	logger *log.Logger,
-	onInspect func(cur Frame, now time.Time) (block bool, restore Frame, hasRestore bool),
-	onExternal func(cur Frame, now time.Time),
-) fbGate {
-	fbScr, ok := screen.(*fbScreen)
-	if !ok || fbScr == nil {
-		return noopFBGate{}
+func Start(fbDevice string, screen display.Screen, logger *log.Logger, onInspect InspectFunc, onExternal ExternalFunc) Gate {
+	buf, ok := screen.(display.LockedBuffer)
+	if !ok || buf == nil {
+		return noopGate{}
 	}
-	g := &linuxFBGate{
+	g := &linuxGate{
 		fbDevice:   fbDevice,
-		screen:     fbScr,
+		buf:        buf,
 		logger:     logger,
 		onInspect:  onInspect,
 		onExternal: onExternal,
@@ -112,31 +100,25 @@ func startFBGate(
 		doneCh:     make(chan struct{}),
 		inKernel:   true,
 	}
-	fbScr.setBeforeWrite(func() {
+	buf.SetBeforeWrite(func() {
 		g.waitYandexInKernel(5 * time.Millisecond)
 	})
 	go g.run()
 	return g
 }
 
-type noopFBGate struct{}
-
-func (noopFBGate) SetEnabled(bool)               {}
-func (noopFBGate) Stats() (bool, uint64, uint64) { return false, 0, 0 }
-func (noopFBGate) Close()                        {}
-
-func (g *linuxFBGate) SetEnabled(enabled bool) {
+func (g *linuxGate) SetEnabled(enabled bool) {
 	prev := g.wantEnabled.Swap(enabled)
 	if prev != enabled {
 		g.signalWake()
 	}
 }
 
-func (g *linuxFBGate) Stats() (attached bool, blocked, allowed uint64) {
+func (g *linuxGate) Stats() (attached bool, blocked, allowed uint64) {
 	return g.attached.Load(), g.blockedCount.Load(), g.allowedCount.Load()
 }
 
-func (g *linuxFBGate) Close() {
+func (g *linuxGate) Close() {
 	if g.stopping.Swap(true) {
 		return
 	}
@@ -146,17 +128,17 @@ func (g *linuxFBGate) Close() {
 	case <-g.doneCh:
 	case <-time.After(1500 * time.Millisecond):
 	}
-	g.screen.setBeforeWrite(nil)
+	g.buf.SetBeforeWrite(nil)
 }
 
-func (g *linuxFBGate) signalWake() {
+func (g *linuxGate) signalWake() {
 	select {
 	case g.wakeCh <- struct{}{}:
 	default:
 	}
 }
 
-func (g *linuxFBGate) setYandexInKernel(v bool) {
+func (g *linuxGate) setYandexInKernel(v bool) {
 	g.kernelMu.Lock()
 	g.inKernel = v
 	if v && g.kernelCh != nil {
@@ -166,7 +148,7 @@ func (g *linuxFBGate) setYandexInKernel(v bool) {
 	g.kernelMu.Unlock()
 }
 
-func (g *linuxFBGate) waitYandexInKernel(timeout time.Duration) {
+func (g *linuxGate) waitYandexInKernel(timeout time.Duration) {
 	if !g.attached.Load() {
 		return
 	}
@@ -190,9 +172,7 @@ func (g *linuxFBGate) waitYandexInKernel(timeout time.Duration) {
 	}
 }
 
-func (g *linuxFBGate) run() {
-	// Linux ptrace ownership is per OS thread, so keep all seize/wait/detach
-	// syscalls pinned to this single OS thread for the lifetime of the gate.
+func (g *linuxGate) run() {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	defer close(g.doneCh)
@@ -200,8 +180,6 @@ func (g *linuxFBGate) run() {
 	var target yandexFBTarget
 	var hasTarget bool
 
-	// Warm-discover Yandex's fb4 writer thread at startup without attaching yet,
-	// so activating Tamagotchi attaches in <1ms with zero initial flash.
 	if t, err := discoverYandexFBTarget(g.fbDevice, g.stopCh); err == nil {
 		target = t
 		hasTarget = true
@@ -243,14 +221,14 @@ func (g *linuxFBGate) run() {
 		}
 		if invalidate {
 			hasTarget = false
-			if g.wantEnabled.Load() && !g.sleepInterruptible(1*time.Second) {
+			if g.wantEnabled.Load() && !g.sleepInterruptible(time.Second) {
 				return
 			}
 		}
 	}
 }
 
-func (g *linuxFBGate) sleepInterruptible(d time.Duration) bool {
+func (g *linuxGate) sleepInterruptible(d time.Duration) bool {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
@@ -263,7 +241,7 @@ func (g *linuxFBGate) sleepInterruptible(d time.Duration) bool {
 	}
 }
 
-func (g *linuxFBGate) traceSession(target yandexFBTarget) (invalidate bool, err error) {
+func (g *linuxGate) traceSession(target yandexFBTarget) (invalidate bool, err error) {
 	if err := ptraceSeize(target.tid, ptraceOTraceSysGood); err != nil {
 		return errors.Is(err, syscall.ESRCH), fmt.Errorf("PTRACE_SEIZE: %w", err)
 	}
@@ -279,8 +257,6 @@ func (g *linuxFBGate) traceSession(target yandexFBTarget) (invalidate bool, err 
 		g.setYandexInKernel(true)
 	}()
 
-	// Interrupt immediately so we enter PTRACE_SYSCALL mode cleanly even if
-	// Yandex's fb4 writer thread is sleeping in futex.
 	if err := ptraceInterrupt(target.tid); err != nil {
 		_ = ptraceDetach(target.tid, 0)
 		return errors.Is(err, syscall.ESRCH), fmt.Errorf("PTRACE_INTERRUPT(attach): %w", err)
@@ -384,21 +360,18 @@ func (g *linuxFBGate) traceSession(target yandexFBTarget) (invalidate bool, err 
 				return false, nil
 			}
 
-			if regs.Regs[8] == sysIoctlArm64 && int(regs.Regs[0]) == target.fb4FD && uint32(regs.Regs[1]) == fbioPanDisplay {
+			if regs.Regs[8] == sysIoctlArm64 && int(regs.Regs[0]) == target.fb4FD && uint32(regs.Regs[1]) == display.FBIOPanDisplay {
 				now := time.Now()
-				g.screen.lock()
-				cur := g.screen.readFrameLocked()
-				block, restore, hasRestore := false, Frame{}, false
+				g.buf.Lock()
+				cur := g.buf.ReadFrameLocked()
+				block, restore, hasRestore := false, display.Frame{}, false
 				if g.onInspect != nil {
 					block, restore, hasRestore = g.onInspect(cur, now)
 				}
 				if block {
-					// Redirect ioctl to harmless SYS_getpid (172) rather than -1,
-					// because Android 9's app seccomp filter sends SIGSYS for syscall -1.
-					// On syscall-exit we overwrite x0 with 0 (ioctl success).
 					if err1 := ptraceSetSyscallNo(target.tid, sysGetpidArm64); err1 == nil {
 						if hasRestore {
-							g.screen.writeBufferLocked(restore)
+							g.buf.WriteBufferLocked(restore)
 						}
 						skipExit = true
 						g.blockedCount.Add(1)
@@ -406,10 +379,10 @@ func (g *linuxFBGate) traceSession(target yandexFBTarget) (invalidate bool, err 
 						loggedCancelErr = true
 						g.logger.Printf("tamagotchi_gate_cancel_err syscall_err=%v", err1)
 					}
-					g.screen.unlock()
+					g.buf.Unlock()
 					g.setYandexInKernel(true)
 				} else {
-					g.screen.unlock()
+					g.buf.Unlock()
 					g.setYandexInKernel(true)
 					g.allowedCount.Add(1)
 					if g.onExternal != nil {
@@ -418,13 +391,10 @@ func (g *linuxFBGate) traceSession(target yandexFBTarget) (invalidate bool, err 
 				}
 			} else if regs.Regs[8] == sysFutexArm64 {
 				if regs.Regs[0] >= 0x10000 {
-					// futex syscall-enter: Yandex's fb4 writer is entering kernel sleep.
 					g.setYandexInKernel(true)
 				} else {
-					// futex syscall-exit: wait for any in-flight WriteFrame before
-					// allowing Yandex to return to userspace and write fb4 mmap.
-					g.screen.lock()
-					g.screen.unlock()
+					g.buf.Lock()
+					g.buf.Unlock()
 					g.setYandexInKernel(false)
 				}
 			}
@@ -435,7 +405,6 @@ func (g *linuxFBGate) traceSession(target yandexFBTarget) (invalidate bool, err 
 			continue
 		}
 
-		// Any other ptrace event (should not happen with only PTRACE_O_TRACESYSGOOD).
 		if sig == syscall.SIGTRAP && event != 0 {
 			if detachNow && !skipExit {
 				_ = ptraceDetach(target.tid, 0)
@@ -447,7 +416,6 @@ func (g *linuxFBGate) traceSession(target yandexFBTarget) (invalidate bool, err 
 			continue
 		}
 
-		// Forward real signals transparently.
 		if detachNow && !skipExit {
 			_ = ptraceDetach(target.tid, sig)
 			return false, nil
@@ -462,10 +430,8 @@ func targetAlive(t yandexFBTarget) bool {
 	if t.pid <= 0 || t.tid <= 0 || t.fb4FD < 0 {
 		return false
 	}
-	if _, err := os.Stat(fmt.Sprintf("/proc/%d/task/%d", t.pid, t.tid)); err != nil {
-		return false
-	}
-	return true
+	_, err := os.Stat(fmt.Sprintf("/proc/%d/task/%d", t.pid, t.tid))
+	return err == nil
 }
 
 func discoverYandexFBTarget(fbDevice string, stopCh <-chan struct{}) (yandexFBTarget, error) {
@@ -549,7 +515,7 @@ func findFBWriterTID(pid, fb4FD int, stopCh <-chan struct{}) (int, error) {
 	}()
 
 	_ = os.WriteFile(traceFile, []byte{}, 0)
-	filterExpr := fmt.Sprintf("cmd == 0x%x && fd == %d\n", fbioPanDisplay, fb4FD)
+	filterExpr := fmt.Sprintf("cmd == 0x%x && fd == %d\n", display.FBIOPanDisplay, fb4FD)
 	if err := os.WriteFile(filterFile, []byte(filterExpr), 0); err != nil {
 		return 0, fmt.Errorf("ftrace filter: %w", err)
 	}
@@ -577,7 +543,7 @@ func findFBWriterTID(pid, fb4FD int, stopCh <-chan struct{}) (int, error) {
 		}
 		scanner := bufio.NewScanner(f)
 		for scanner.Scan() {
-			tid, ok := parseFtraceIoctlTID(scanner.Text())
+			tid, ok := ParseFtraceIoctlTID(scanner.Text())
 			if !ok || tid == myPID {
 				continue
 			}
@@ -673,9 +639,8 @@ func ptraceSetSyscallNo(tid int, nr int32) error {
 	return nil
 }
 
-// runPtraceSelfTest verifies PTRACE_SEIZE + NT_ARM_SYSTEM_CALL=-1 + x0=0 on a
-// harmless child process before attaching to com.yandex.io.sdk.
-func runPtraceSelfTest(logger *log.Logger) error {
+// RunSelfTest verifies PTRACE_SEIZE + SYS_getpid redirection + x0=0 on a child process.
+func RunSelfTest(logger *log.Logger) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -743,7 +708,7 @@ func runPtraceSelfTest(logger *log.Logger) error {
 					continue
 				}
 			}
-			if regs.Regs[8] == sysIoctlArm64 && int(regs.Regs[0]) == 999 && uint32(regs.Regs[1]) == fbioPanDisplay {
+			if regs.Regs[8] == sysIoctlArm64 && int(regs.Regs[0]) == 999 && uint32(regs.Regs[1]) == display.FBIOPanDisplay {
 				intercepted++
 				err1 := ptraceSetSyscallNo(pid, sysGetpidArm64)
 				logger.Printf("ptrace_selftest_cancel err1=%v", err1)
@@ -763,9 +728,9 @@ func runPtraceSelfTest(logger *log.Logger) error {
 	return nil
 }
 
-func runPtraceSelfTestChild() {
+func RunSelfTestChild() {
 	runtime.LockOSThread()
 	time.Sleep(400 * time.Millisecond)
-	r1, _, errno := syscall.Syscall(syscall.SYS_IOCTL, 999, fbioPanDisplay, 0)
+	r1, _, errno := syscall.Syscall(syscall.SYS_IOCTL, 999, display.FBIOPanDisplay, 0)
 	fmt.Printf("ioctl_ret=%d errno=%d\n", r1, int(errno))
 }
