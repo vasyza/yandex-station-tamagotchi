@@ -1233,27 +1233,72 @@ func (p *Pet) stepIdleEvent(w weather.Kind, festive bool) (display.Frame, bool) 
 	var f display.Frame
 
 	if p.idleEvent == idleEventKnock {
-		// Full-screen 25x16 close-up face pressing up against the LED glass + tapping twice!
-		blink := (p.idleEventTick >= 10 && p.idleEventTick <= 13) || (p.idleEventTick >= 32 && p.idleEventTick <= 35)
-		if blink {
-			display.DrawSprite(&f, 0, 0, spriteCloseupBlink, false, 1.0)
-		} else {
-			display.DrawSprite(&f, 0, 0, spriteCloseupOpen, false, 1.0)
-		}
-		// Two cute paw taps at ticks 14..21 and 26..33 with impact ripples!
-		tap1 := p.idleEventTick >= 14 && p.idleEventTick <= 21
-		tap2 := p.idleEventTick >= 26 && p.idleEventTick <= 33
-		if tap1 || tap2 {
-			py := 11
-			if p.idleEventTick == 16 || p.idleEventTick == 17 || p.idleEventTick == 28 || p.idleEventTick == 29 {
-				py = 10 // paw taps glass!
-				display.SetPixel(&f, 16, 9, 255)
-				display.SetPixel(&f, 22, 9, 255)
-				display.SetPixel(&f, 19, 8, 255)
+		// Smiling close-up face on left (x=0..16), bright paw tapping twice on dark glass (x=18..24)
+		// with unmistakable expanding ripple rings around the tap!
+		drawKnockRipple := func(age int) {
+			switch age {
+			case 0, 1:
+				display.SetPixel(&f, 18, 5, 255)
+				display.SetPixel(&f, 23, 5, 255)
+				display.SetPixel(&f, 18, 10, 255)
+				display.SetPixel(&f, 23, 10, 255)
+			case 2, 3:
+				display.SetPixel(&f, 20, 4, 180)
+				display.SetPixel(&f, 21, 4, 180)
+				display.SetPixel(&f, 17, 7, 180)
+				display.SetPixel(&f, 17, 8, 180)
+				display.SetPixel(&f, 24, 7, 180)
+				display.SetPixel(&f, 24, 8, 180)
+				display.SetPixel(&f, 20, 11, 180)
+				display.SetPixel(&f, 21, 11, 180)
+			case 4, 5:
+				display.SetPixel(&f, 20, 3, 85)
+				display.SetPixel(&f, 21, 3, 85)
+				display.SetPixel(&f, 17, 6, 85)
+				display.SetPixel(&f, 24, 6, 85)
+				display.SetPixel(&f, 17, 9, 85)
+				display.SetPixel(&f, 24, 9, 85)
+				display.SetPixel(&f, 20, 12, 85)
+				display.SetPixel(&f, 21, 12, 85)
 			}
-			display.DrawSprite(&f, 17, py, spritePaw, false, 1.0)
 		}
-		if p.idleEventTick >= 44 {
+
+		// Two crisp knocks starting at tick 10 and tick 26.
+		t := p.idleEventTick
+		knockAge := -1
+		if t >= 10 && t < 18 {
+			knockAge = t - 10
+		} else if t >= 26 && t < 34 {
+			knockAge = t - 26
+		}
+
+		faceY := 0
+		if knockAge == 0 || knockAge == 1 {
+			faceY = 1 // playful tiny jolt on glass tap!
+		}
+		blink := (t >= 20 && t <= 23) || (t >= 38 && t <= 41)
+		if blink {
+			display.DrawSprite(&f, 0, faceY, spriteCloseupBlink, false, 1.0)
+		} else {
+			display.DrawSprite(&f, 0, faceY, spriteCloseupOpen, false, 1.0)
+		}
+
+		// Paw lifts from resting position (y=11) up onto the glass (y=6) for each knock.
+		pawY := 11
+		switch {
+		case knockAge >= 0 && knockAge <= 3:
+			pawY = 6
+		case knockAge == 4 || knockAge == 5:
+			pawY = 8
+		case t == 9 || t == 25:
+			pawY = 8
+		}
+		display.DrawSprite(&f, 19, pawY, spritePaw, false, 1.0)
+		if knockAge >= 0 {
+			drawKnockRipple(knockAge)
+		}
+
+		if t >= 46 {
 			p.idleEvent = idleEventNone
 			p.nextRoam = p.tick + 24
 		}
