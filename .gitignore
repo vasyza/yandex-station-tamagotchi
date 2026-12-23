@@ -1,0 +1,7 @@
+station-tamagotchi
+station-tamagotchi.new
+*.test
+*.log
+pet_state.json
+run/
+.DS_Store
